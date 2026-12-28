@@ -8,6 +8,8 @@
 resolver = "3"
 members = [
     "crates/contracts",
+    "crates/sdk",
+    "crates/testing",
     "crates/kit",
     "clients/aifina-sdk-client",
 ]
@@ -38,15 +40,21 @@ unimplemented = "deny"
 dbg_macro = "deny"
 float_arithmetic = "deny"
 lossy_float_literal = "deny"
+result_large_err = "allow"
 undocumented_unsafe_blocks = "deny"
 
 # -----------------------------------------------------------------------------
 # Pinned Dependencies (`default-features = false`; zero path deps, zero DB/PG)
 # -----------------------------------------------------------------------------
 [workspace.dependencies]
-erp-sdk-core = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "e7e286a0fe008f6efff1d883f8ea376602101de9", default-features = false }
-hex         = { version = "0.4.3", default-features = false, features = ["alloc"] }
-serde       = { version = "1.0", default-features = false, features = ["derive", "std"] }
-serde_json  = { version = "1.0", default-features = false, features = ["std", "preserve_order"] }
-sha2        = { version = "0.11.3", default-features = false }
-thiserror   = { version = "2.0", default-features = false, features = ["std"] }
+erp-sdk-core    = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "b9b1ca2145059e15ae3a5bddba8f2f909bb56728", default-features = false }
+erp-sdk-ports   = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "b9b1ca2145059e15ae3a5bddba8f2f909bb56728", default-features = false }
+erp-sdk-authz   = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "b9b1ca2145059e15ae3a5bddba8f2f909bb56728", default-features = false }
+erp-sdk-runtime = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "b9b1ca2145059e15ae3a5bddba8f2f909bb56728", default-features = false }
+hex             = { version = "0.4.3", default-features = false, features = ["alloc"] }
+semver          = { version = "1.0", default-features = false, features = ["std", "serde"] }
+serde           = { version = "1.0", default-features = false, features = ["derive", "std"] }
+serde_json      = { version = "1.0", default-features = false, features = ["std", "preserve_order"] }
+sha2            = { version = "0.11.3", default-features = false }
+thiserror       = { version = "2.0", default-features = false, features = ["std"] }
+tracing         = { version = "0.1", default-features = false, features = ["std"] }

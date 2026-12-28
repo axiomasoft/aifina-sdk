@@ -313,9 +313,7 @@ pub fn validate_archive_rel_path(path: &str) -> Result<String, KitError> {
 pub fn scan_for_private_references(path: &str, bytes: &[u8]) -> Result<(), KitError> {
     // Only scan textual config/manifest/doc/json/toml/yaml/lock files; avoid scanning this
     // module's own pattern literals.
-    if path == "crates/kit/src/packer.rs"
-        || path == "crates/kit/src/downloader.rs"
-    {
+    if path == "crates/kit/src/packer.rs" || path == "crates/kit/src/downloader.rs" {
         return Ok(());
     }
     let Ok(text) = std::str::from_utf8(bytes) else {

@@ -12,13 +12,13 @@ Autonomous contract and DTO kit for AiFina (`publish = false`, source commit and
 
 ## Layout
 
-- `contracts/` — canonical versioned contract descriptors (`sales-order-v1.contract.json`).
-- `crates/contracts/` — pure DTO & descriptor crate re-exporting `axioma-core` types.
-- `clients/` — reserved for generated HTTP clients (G23+).
-- `cli/` — reserved for authoring CLI helpers (G26+).
-- `templates/` — reserved for extension templates.
-- `examples/` — valid and invalid JSON payloads demonstrating `economicDate` without timezone shift.
-- `docs/` — reserved for versioned SDK reference (G36+).
+See [docs/sdk-pyramid.md](docs/sdk-pyramid.md) for the full Layer 2 developer guide.
+
+- `crates/sdk/` — developer-facing `aifina-sdk` (`AifinaModuleBuilder`, `AifinaHost`, canonical slots/nav/personas/entitlements, typed domain & bridge facades, DI `ExtensionPoint<T>`).
+- `crates/testing/` — `aifina-sdk-testing` (`TestHost`, `TestActorBuilder`, spy event subscriber, manifest/event/authz/idempotency/slot conformance assertions).
+- `crates/contracts/` — pure DTO & descriptor crate re-exporting `erp-sdk-core` types.
+- `crates/kit/` — reproducible kit packager, staged installer, and rollback CLI.
+- `clients/` — contract-matched HTTP clients (`aifina-sdk-client`).
 
 ## Verification
 
