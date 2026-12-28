@@ -146,6 +146,30 @@ pub struct AccumulationTurnoverRow {
     pub qty_expenses: BTreeMap<String, QtyMicro>,
 }
 
+/// Combined opening balance, period turnovers, and closing balance row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccumulationBalanceTurnoverRow {
+    /// Grouping dimensions.
+    pub dimensions: BTreeMap<String, String>,
+    /// Opening money balances strictly before `from_date`.
+    pub opening_money: BTreeMap<String, Money>,
+    /// Money receipts during `[from_date, to_date]`.
+    pub receipt_money: BTreeMap<String, Money>,
+    /// Money expenses during `[from_date, to_date]`.
+    pub expense_money: BTreeMap<String, Money>,
+    /// Closing money balances as of `to_date`.
+    pub closing_money: BTreeMap<String, Money>,
+    /// Opening qty balances strictly before `from_date`.
+    pub opening_qty: BTreeMap<String, QtyMicro>,
+    /// Qty receipts during `[from_date, to_date]`.
+    pub receipt_qty: BTreeMap<String, QtyMicro>,
+    /// Qty expenses during `[from_date, to_date]`.
+    pub expense_qty: BTreeMap<String, QtyMicro>,
+    /// Closing qty balances as of `to_date`.
+    pub closing_qty: BTreeMap<String, QtyMicro>,
+}
+
 /// Read/write port over accumulation registers (with `BalanceGuard` enforcement).
 pub trait AccumulationRegisterPort: Send + Sync {
     /// Appends signed deltas emitted by `source_document_id`, rejecting forbidden negative balances.
@@ -178,6 +202,13 @@ pub trait AccumulationRegisterPort: Send + Sync {
         ctx: &'a TenantCtx,
         query: AccumulationTurnoverQuery,
     ) -> BoxFuture<'a, Result<Vec<AccumulationTurnoverRow>, ProblemDetails>>;
+
+    /// Queries combined opening balance, period turnovers, and closing balance.
+    fn query_balances_and_turnovers<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        query: AccumulationTurnoverQuery,
+    ) -> BoxFuture<'a, Result<Vec<AccumulationBalanceTurnoverRow>, ProblemDetails>>;
 }
 
 /// Query over an effective-dated / bitemporal information register.

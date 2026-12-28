@@ -11,31 +11,72 @@ pub use crate::ids::*;
 pub use crate::taxonomy::{
     AifinaEntitlementSlot, AifinaNavGroup, AifinaPersona, AifinaSlot, aifina_problem,
 };
+pub use aifina_sdk_accounting::{
+    AccountKindSpec, AccountPlanEntry, AssetDepreciationEntry, AssetDepreciationMethod,
+    AssetScheduleInput, BalancedJournalDraft, ChartOfAccountsProfile, DimensionTuple,
+    FxConversionResult, FxRevaluationEntry, JournalLineSpec, LeaseCashFlow, PeriodCloseContext,
+    PeriodClosePipeline, PeriodCloseStep, PeriodCloseStepReport, PostingTemplate,
+    build_reversal_legs, canonical_dimension_digest_hex, convert_currency, depreciate_period,
+    present_value_act365, revalue_monetary_balance, validate_balanced_legs,
+};
+pub use aifina_sdk_documents::{
+    DerivationRule, DerivedDocumentDraft, DocumentDerivationEngine, DocumentFlowGraph,
+    DocumentHookPipeline, DocumentHookStage, DocumentLifecycleState, DocumentStageHook, FlowEdge,
+    check_period_open,
+};
 pub use aifina_sdk_domain::{
     AccountKind, AccountPlanPort, AccountRecord, AccumulationBalanceQuery, AccumulationBalanceRow,
-    AccumulationRegisterPort, AccumulationTurnoverQuery, AccumulationTurnoverRow,
-    AssetDirectoryPort, AssetRecord, BudgetLimitSnapshot, CatalogEntry, CatalogQuery,
-    ContractRecord, CurrencyRatePort, CurrencyRateRecord, CustomCatalogPort, DirectionRecord,
-    DocumentDraft, DocumentLinkRecord, DocumentQuery, DocumentRecord, DocumentStorePort,
-    InfoRegisterEntry, InfoRegisterPort, InfoRegisterQuery, JournalPostReceipt, JournalPostRequest,
-    LedgerPostingPort, OrgDirectoryPort, OrgRecord, PartyDirectoryPort, PartyKind, PartyRecord,
-    PaymentRequestDraft, PaymentRequestRecord, PrintFormPort, PrintRenderReceipt,
-    PrintRenderRequest, ReportCellValue, ReportQueryPort, ReportQueryRequest, ReportResultRow,
-    ReportResultSet, StockBalanceRow, StockCatalogPort, StockItemRecord, TaxCalculationPort,
+    AccumulationBalanceTurnoverRow, AccumulationRegisterPort, AccumulationTurnoverQuery,
+    AccumulationTurnoverRow, AssetDirectoryPort, AssetRecord, BudgetLimitSnapshot,
+    CalculationRegisterPort, CalculationRegisterRecord, CatalogEntry, CatalogQuery, ContractRecord,
+    CurrencyRatePort, CurrencyRateRecord, CustomCatalogPort, DirectionRecord,
+    DocumentDerivationLink, DocumentDerivationPort, DocumentDraft, DocumentLinkRecord,
+    DocumentQuery, DocumentRecord, DocumentStorePort, DomainTx, DomainTxManagerPort,
+    DomainTxReceipt, InfoRegisterEntry, InfoRegisterPort, InfoRegisterQuery, JournalPostReceipt,
+    JournalPostRequest, LedgerPostingPort, OrgDirectoryPort, OrgRecord, OutboxPublisherPort,
+    PartyDirectoryPort, PartyKind, PartyRecord, PaymentRequestDraft, PaymentRequestRecord,
+    PostingTransaction, PrintFormPort, PrintRenderReceipt, PrintRenderRequest, ReportCellValue,
+    ReportQueryPort, ReportQueryRequest, ReportResultRow, ReportResultSet, SettingRecord,
+    SettingsStorePort, StockBalanceRow, StockCatalogPort, StockItemRecord, TaxCalculationPort,
     TaxLineInput, TaxLineResult, TaxRegimeSnapshot, TreasuryPort, TrialBalanceRow, WarehouseRecord,
 };
 pub use aifina_sdk_forms::{
-    BuiltForm, DataGridBuilder, FieldBuilder, FormBuilder, PrintOutputFormat, PrintTemplateBuilder,
-    PrintTemplateSpec, ReportAggregate, ReportDefinitionBuilder, ReportSpec, SectionBuilder,
-    TabularSectionBuilder, ToolbarBuilder, UiFieldKind,
+    BuiltDashboard, BuiltDocumentJournal, BuiltForm, BuiltListView, DashboardBuilder,
+    DashboardWidgetSpec, DataGridBuilder, DocumentJournalBuilder, FieldBuilder, FormBuilder,
+    ListViewBuilder, LookupPickerSpec, PrintOutputFormat, PrintTemplateBuilder, PrintTemplateSpec,
+    ReportAggregate, ReportDefinitionBuilder, ReportSpec, SectionBuilder, TabularSectionBuilder,
+    ToolbarBuilder, UiFieldKind, UiRuleExpr,
+};
+pub use aifina_sdk_inventory::{
+    CostingAllocation, CostingStrategy, FifoCostingStrategy, LifoCostingStrategy,
+    SpecificLotCostingStrategy, StockLot, StockReservation, StocktakeLineVariance, TrackingUnit,
+    WeightedAverageCostingStrategy, compute_stocktake_variances, enforce_stocktake_sod,
 };
 pub use aifina_sdk_metadata::{
     AccumulationKind, AccumulationRegisterBuilder, AccumulationRegisterSpec, BalanceGuardMode,
-    CalculationRegisterBuilder, CalculationRegisterSpec, CatalogBuilder, CatalogSpec,
-    DocumentBuilder, DocumentSpec, InfoRegisterBuilder, InfoRegisterSpec, MetadataBundle,
-    MetadataRegistry, ModuleLinkSpec, NumberResetScope,
-    TabularSectionBuilder as MetadataTabularBuilder, field_bool, field_date, field_enum, field_int,
-    field_money, field_qty, field_ref, field_text,
+    CalculationRegisterBuilder, CalculationRegisterSpec, CatalogBuilder, CatalogHierarchyMode,
+    CatalogSpec, DeleteBehavior, DocumentBuilder, DocumentMovementsSpec, DocumentSpec,
+    FieldPermissionSpec, InfoRegisterBuilder, InfoRegisterSpec, MetadataBundle, MetadataDiff,
+    MetadataExtensionPatch, MetadataRegistry, ModuleLinkSpec, NumberCollisionPolicy,
+    NumberResetScope, ObjectOperation, ObjectPermissionSpec, QueryDslSpec, ReferenceSpec,
+    SchemaEvolutionPlan, TabularSectionBuilder as MetadataTabularBuilder, apply_extension_patches,
+    diff_bundles, field_bool, field_date, field_enum, field_int, field_money, field_qty, field_ref,
+    field_text, plan_evolution,
+};
+pub use aifina_sdk_reporting::{
+    ConditionalFormatRule, DrilldownPayload, DrilldownScope, DrilldownUri, PrintTemplateContract,
+    ReportSchema, WhatIfOverlay,
+};
+pub use aifina_sdk_tax_core::{
+    AmendedPeriodDelta, DefaultTaxCalculator, TaxCalculator, TaxPackHook, TaxQuote, TaxRateBracket,
+    TaxRegimeDefinition, TaxRegisterEntry, aggregate_document_taxes, compute_amendment_delta,
+    compute_tax_amount,
+};
+pub use aifina_sdk_treasury::{
+    BddsBudgetGuard, BddsGuardPolicy, BoundedSubsetSumMatcher, BudgetLimitPolicy,
+    BudgetOverrunPolicy, BudgetReservationOutcome, CalendarDeferralDecision,
+    CategorizationRuleEngine, DefaultBudgetLimitPolicy, DefaultCategorizationEngine,
+    ReconciliationMatcher, StatementCategory, StatementRuleFacts, compute_calendar_deferral,
 };
 pub use aifina_sdk_workflow::{
     AccumulationDelta, ApprovalGraph, ApprovalInstance, ApprovalNode, DocumentLifecycleEngine,

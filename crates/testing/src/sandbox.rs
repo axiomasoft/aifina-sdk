@@ -623,6 +623,7 @@ impl CustomCatalogPort for InMemoryCustomCatalogStore {
                         && ck == &query.catalog_key
                         && (query.include_inactive || e.active)
                         && (query.parent_id.is_none() || e.parent_id == query.parent_id)
+                        && (query.owner_id.is_none() || e.owner_id == query.owner_id)
                         && (needle.is_empty()
                             || e.title.to_lowercase().contains(&needle)
                             || e.code.to_lowercase().contains(&needle))
@@ -632,14 +633,89 @@ impl CustomCatalogPort for InMemoryCustomCatalogStore {
             Ok(simple_page(hits, query.page.limit))
         })
     }
+
+    fn children_of<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        catalog_key: &'a str,
+        parent_id: Option<&'a CatalogEntryId>,
+    ) -> BoxFuture<'a, Result<Vec<CatalogEntry>, ProblemDetails>> {
+        Box::pin(async move {
+            let oid = ctx.org_id.to_string();
+            Ok(self
+                .entries
+                .read()
+                .map_err(|_| lock_err())?
+                .iter()
+                .filter(|((o, ck, _), e)| {
+                    o == &oid && ck == catalog_key && e.parent_id.as_ref() == parent_id
+                })
+                .map(|(_, e)| e.clone())
+                .collect())
+        })
+    }
+
+    fn ancestors_of<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        catalog_key: &'a str,
+        id: &'a CatalogEntryId,
+    ) -> BoxFuture<'a, Result<Vec<CatalogEntry>, ProblemDetails>> {
+        Box::pin(async move {
+            let oid = ctx.org_id.to_string();
+            let map = self.entries.read().map_err(|_| lock_err())?;
+            let mut chain = Vec::new();
+            let mut cur = map
+                .get(&(oid.clone(), catalog_key.to_owned(), id.to_string()))
+                .and_then(|e| e.parent_id.clone());
+            let mut guard = 0usize;
+            while let Some(pid) = cur {
+                if guard > 64 {
+                    break;
+                }
+                guard += 1;
+                if let Some(parent) =
+                    map.get(&(oid.clone(), catalog_key.to_owned(), pid.to_string()))
+                {
+                    cur = parent.parent_id.clone();
+                    chain.push(parent.clone());
+                } else {
+                    break;
+                }
+            }
+            chain.reverse();
+            Ok(chain)
+        })
+    }
+
+    fn by_owner<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        catalog_key: &'a str,
+        owner_id: &'a CatalogEntryId,
+    ) -> BoxFuture<'a, Result<Vec<CatalogEntry>, ProblemDetails>> {
+        Box::pin(async move {
+            let oid = ctx.org_id.to_string();
+            Ok(self
+                .entries
+                .read()
+                .map_err(|_| lock_err())?
+                .iter()
+                .filter(|((o, ck, _), e)| {
+                    o == &oid && ck == catalog_key && e.owner_id.as_ref() == Some(owner_id)
+                })
+                .map(|(_, e)| e.clone())
+                .collect())
+        })
+    }
 }
 
 // -----------------------------------------------------------------------------
 // Document Store
 // -----------------------------------------------------------------------------
 
-#[derive(Default)]
-struct DocStoreInner {
+#[derive(Clone, Default)]
+pub(crate) struct DocStoreInner {
     seq: u64,
     docs: BTreeMap<(String, String), DocumentRecord>,
     links: BTreeMap<(String, String), Vec<DocumentLinkRecord>>,
@@ -649,6 +725,17 @@ struct DocStoreInner {
 #[derive(Default)]
 pub struct InMemoryDocumentStore {
     inner: RwLock<DocStoreInner>,
+}
+
+impl InMemoryDocumentStore {
+    pub(crate) fn snapshot(&self) -> Result<DocStoreInner, ProblemDetails> {
+        Ok(self.inner.read().map_err(|_| lock_err())?.clone())
+    }
+
+    pub(crate) fn restore(&self, snap: DocStoreInner) -> Result<(), ProblemDetails> {
+        *self.inner.write().map_err(|_| lock_err())? = snap;
+        Ok(())
+    }
 }
 
 impl DocumentStorePort for InMemoryDocumentStore {
@@ -815,8 +902,8 @@ struct StoredJournalEntry {
     legs: Vec<LedgerLeg>,
 }
 
-#[derive(Default)]
-struct LedgerInner {
+#[derive(Clone, Default)]
+pub(crate) struct LedgerInner {
     seq: u64,
     by_idem: BTreeMap<(String, String), JournalPostReceipt>,
     entries: BTreeMap<String, StoredJournalEntry>,
@@ -826,6 +913,17 @@ struct LedgerInner {
 #[derive(Default)]
 pub struct InMemoryLedgerStore {
     inner: RwLock<LedgerInner>,
+}
+
+impl InMemoryLedgerStore {
+    pub(crate) fn snapshot(&self) -> Result<LedgerInner, ProblemDetails> {
+        Ok(self.inner.read().map_err(|_| lock_err())?.clone())
+    }
+
+    pub(crate) fn restore(&self, snap: LedgerInner) -> Result<(), ProblemDetails> {
+        *self.inner.write().map_err(|_| lock_err())? = snap;
+        Ok(())
+    }
 }
 
 fn validate_and_sum_legs(
@@ -1060,8 +1158,8 @@ struct StoredDelta {
     delta: AccumulationDelta,
 }
 
-#[derive(Default)]
-struct AccumInner {
+#[derive(Clone, Default)]
+pub(crate) struct AccumInner {
     guard_modes: BTreeMap<String, BalanceGuardMode>,
     movements: Vec<StoredDelta>,
 }
@@ -1073,6 +1171,15 @@ pub struct InMemoryAccumulationRegister {
 }
 
 impl InMemoryAccumulationRegister {
+    pub(crate) fn snapshot(&self) -> Result<AccumInner, ProblemDetails> {
+        Ok(self.inner.read().map_err(|_| lock_err())?.clone())
+    }
+
+    pub(crate) fn restore(&self, snap: AccumInner) -> Result<(), ProblemDetails> {
+        *self.inner.write().map_err(|_| lock_err())? = snap;
+        Ok(())
+    }
+
     /// Configures the negative-balance guard mode for `register_key`.
     pub fn set_balance_guard(&self, register_key: impl Into<String>, mode: BalanceGuardMode) {
         if let Ok(mut g) = self.inner.write() {
@@ -1279,14 +1386,108 @@ impl AccumulationRegisterPort for InMemoryAccumulationRegister {
             Ok(rows.into_values().collect())
         })
     }
+
+    fn query_balances_and_turnovers<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        query: AccumulationTurnoverQuery,
+    ) -> BoxFuture<'a, Result<Vec<aifina_sdk_domain::AccumulationBalanceTurnoverRow>, ProblemDetails>>
+    {
+        Box::pin(async move {
+            let before_date = query.from_date.checked_add_days(-1).map_err(|e| {
+                ProblemDetails::from_code("aifina.register.invalid_date", e.to_string())
+            })?;
+            let opening_rows = self
+                .query_balances(
+                    ctx,
+                    AccumulationBalanceQuery {
+                        register_key: query.register_key.clone(),
+                        as_of: before_date,
+                        dimension_filter: query.dimension_filter.clone(),
+                    },
+                )
+                .await?;
+            let turnover_rows = self.query_turnovers(ctx, query.clone()).await?;
+            let closing_rows = self
+                .query_balances(
+                    ctx,
+                    AccumulationBalanceQuery {
+                        register_key: query.register_key,
+                        as_of: query.to_date,
+                        dimension_filter: query.dimension_filter,
+                    },
+                )
+                .await?;
+
+            let mut map: BTreeMap<String, aifina_sdk_domain::AccumulationBalanceTurnoverRow> =
+                BTreeMap::new();
+            for r in opening_rows {
+                let dk = dim_key(&r.dimensions);
+                let entry = map.entry(dk).or_insert_with(|| {
+                    aifina_sdk_domain::AccumulationBalanceTurnoverRow {
+                        dimensions: r.dimensions,
+                        opening_money: BTreeMap::new(),
+                        receipt_money: BTreeMap::new(),
+                        expense_money: BTreeMap::new(),
+                        closing_money: BTreeMap::new(),
+                        opening_qty: BTreeMap::new(),
+                        receipt_qty: BTreeMap::new(),
+                        expense_qty: BTreeMap::new(),
+                        closing_qty: BTreeMap::new(),
+                    }
+                });
+                entry.opening_money = r.money_balances;
+                entry.opening_qty = r.qty_balances;
+            }
+            for r in turnover_rows {
+                let dk = dim_key(&r.dimensions);
+                let entry = map.entry(dk).or_insert_with(|| {
+                    aifina_sdk_domain::AccumulationBalanceTurnoverRow {
+                        dimensions: r.dimensions,
+                        opening_money: BTreeMap::new(),
+                        receipt_money: BTreeMap::new(),
+                        expense_money: BTreeMap::new(),
+                        closing_money: BTreeMap::new(),
+                        opening_qty: BTreeMap::new(),
+                        receipt_qty: BTreeMap::new(),
+                        expense_qty: BTreeMap::new(),
+                        closing_qty: BTreeMap::new(),
+                    }
+                });
+                entry.receipt_money = r.money_receipts;
+                entry.expense_money = r.money_expenses;
+                entry.receipt_qty = r.qty_receipts;
+                entry.expense_qty = r.qty_expenses;
+            }
+            for r in closing_rows {
+                let dk = dim_key(&r.dimensions);
+                let entry = map.entry(dk).or_insert_with(|| {
+                    aifina_sdk_domain::AccumulationBalanceTurnoverRow {
+                        dimensions: r.dimensions,
+                        opening_money: BTreeMap::new(),
+                        receipt_money: BTreeMap::new(),
+                        expense_money: BTreeMap::new(),
+                        closing_money: BTreeMap::new(),
+                        opening_qty: BTreeMap::new(),
+                        receipt_qty: BTreeMap::new(),
+                        expense_qty: BTreeMap::new(),
+                        closing_qty: BTreeMap::new(),
+                    }
+                });
+                entry.closing_money = r.money_balances;
+                entry.closing_qty = r.qty_balances;
+            }
+            Ok(map.into_values().collect())
+        })
+    }
 }
 
 // -----------------------------------------------------------------------------
 // Bitemporal Info Register
 // -----------------------------------------------------------------------------
 
-#[derive(Default)]
-struct InfoInner {
+#[derive(Clone, Default)]
+pub(crate) struct InfoInner {
     seq: i64,
     entries: Vec<(String, InfoRegisterEntry)>,
 }
@@ -1295,6 +1496,17 @@ struct InfoInner {
 #[derive(Default)]
 pub struct InMemoryInfoRegister {
     inner: RwLock<InfoInner>,
+}
+
+impl InMemoryInfoRegister {
+    pub(crate) fn snapshot(&self) -> Result<InfoInner, ProblemDetails> {
+        Ok(self.inner.read().map_err(|_| lock_err())?.clone())
+    }
+
+    pub(crate) fn restore(&self, snap: InfoInner) -> Result<(), ProblemDetails> {
+        *self.inner.write().map_err(|_| lock_err())? = snap;
+        Ok(())
+    }
 }
 
 impl InfoRegisterPort for InMemoryInfoRegister {
@@ -1368,7 +1580,9 @@ impl InfoRegisterPort for InMemoryInfoRegister {
                 }
                 let dk = dim_key(&entry.dimensions);
                 let replace = best.get(&dk).is_none_or(|cur| {
-                    (entry.valid_from, entry.known_at_ms) <= (cur.valid_from, cur.known_at_ms)
+                    entry.valid_from < cur.valid_from
+                        || (entry.valid_from == cur.valid_from
+                            && entry.known_at_ms >= cur.known_at_ms)
                 });
                 if replace {
                     best.insert(dk, entry.clone());

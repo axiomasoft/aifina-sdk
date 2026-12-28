@@ -99,7 +99,7 @@ impl DocumentPostingHook for ReceiptHook {
 }
 
 #[test]
-fn full_1c_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
+fn full_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
 -> Result<(), Box<dyn std::error::Error>> {
     let (ctx, snap) = TestActorBuilder::owner()
         .with_ability("doc.primary.commit")

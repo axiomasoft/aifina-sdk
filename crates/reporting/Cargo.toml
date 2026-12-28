@@ -1,0 +1,22 @@
+[package]
+name = "aifina-sdk-reporting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Pure analytical report schemas, HMAC-SHA256 JCS DrilldownUri codec, WhatIfOverlay, and print template contracts."
+
+[dependencies]
+base64           = { workspace = true }
+erp-sdk-core     = { workspace = true }
+erp-sdk-metadata = { workspace = true }
+hmac             = { workspace = true }
+serde            = { workspace = true }
+serde_json       = { workspace = true }
+sha2             = { workspace = true }
+
+[lints]
+workspace = true

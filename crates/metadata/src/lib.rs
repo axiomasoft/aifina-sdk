@@ -1,7 +1,8 @@
-//! Fluent 1C-grade metadata builders and registry for AiFina solutions (`#![forbid(unsafe_code)]`).
+//! Fluent ERP metadata builders and registry for AiFina solutions (`#![forbid(unsafe_code)]`).
 //!
 //! Wraps `erp-sdk-metadata` with ergonomic builders for catalogs, business documents,
-//! accumulation/info/calculation registers, tabular sections, numbering series, and module links.
+//! accumulation/info/calculation registers, tabular sections, numbering series, permissions,
+//! extension patches, Query DSL, schema evolution, and module links.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
@@ -16,10 +17,16 @@ pub use builders::{
 };
 pub use erp_sdk_metadata;
 pub use erp_sdk_metadata::{
-    AccumulationKind, AccumulationRegisterSpec, BalanceGuardMode, CalculationRegisterSpec,
-    CatalogSpec, DocumentSpec, FieldSpec, FieldType, InfoRegisterSpec, MetadataBundle,
-    MetadataKind, ModuleLinkSpec, NumberResetScope, NumberingSeriesSpec, PrintOutputFormat,
-    PrintTemplateSpec, ReportAggregate, ReportFilterSpec, ReportMeasureSpec, ReportSpec,
-    TabularSectionSpec,
+    AccumulationKind, AccumulationRegisterSpec, AggregateSpec, BalanceGuardMode,
+    CalculationRegisterSpec, CatalogHierarchyMode, CatalogSpec, CompareOp, DeleteBehavior,
+    DiffEntityKind, DocumentMovementsSpec, DocumentSpec, DrilldownTarget, FieldPermissionSpec,
+    FieldRef, FieldSpec, FieldType, FilterExpr, FilterValue, InfoRegisterSpec, JoinKind, JoinSpec,
+    MetadataBundle, MetadataDiff, MetadataExtensionPatch, MetadataKind, ModuleLinkSpec,
+    NumberCollisionPolicy, NumberResetScope, NumberingSeriesSpec, ObjectOperation,
+    ObjectPermissionSpec, OrderBySpec, PatchCommandSpec, PatchValidationRule, PrintOutputFormat,
+    PrintTemplateSpec, QueryAggregateOp, QueryDslSpec, QuerySourceSpec, ReferenceSpec,
+    ReportAggregate, ReportFilterSpec, ReportMeasureSpec, ReportSpec, SchemaChange,
+    SchemaEvolutionPlan, SortDirection, TabularSectionSpec, VirtualTableKind,
+    apply_extension_patches, diff_bundles, plan_evolution,
 };
 pub use registry::MetadataRegistry;

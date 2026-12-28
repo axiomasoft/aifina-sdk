@@ -6,6 +6,7 @@
 
 pub mod builders;
 pub mod reporting;
+pub mod views;
 
 pub use builders::{
     BuiltForm, DataGridBuilder, FieldBuilder, FormBuilder, SectionBuilder, TabularSectionBuilder,
@@ -19,3 +20,7 @@ pub use erp_sdk_metadata::reporting::{
     ReportSpec,
 };
 pub use reporting::{PrintTemplateBuilder, ReportDefinitionBuilder};
+pub use views::{
+    BuiltDashboard, BuiltDocumentJournal, BuiltListView, DashboardBuilder, DashboardWidgetSpec,
+    DocumentJournalBuilder, ListViewBuilder, LookupPickerSpec, UiRuleExpr,
+};

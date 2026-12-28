@@ -1,5 +1,5 @@
-//! Typed 1C-grade domain IDs, DTOs, and fail-closed tenant-scoped ports for AiFina modules
-//! (`#![forbid(unsafe_code)]`, zero DB/PG/SQLite/Axum/Tokio dependencies).
+//! Typed domain IDs, DTOs, transactional unit-of-work (`DomainTx`), and 19 fail-closed
+//! tenant-scoped ports for AiFina modules (`#![forbid(unsafe_code)]`, zero DB/PG/SQLite/Axum/Tokio).
 
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
@@ -7,13 +7,15 @@
 pub mod accounting;
 pub mod catalogs;
 pub mod documents;
+pub mod extended;
 pub mod ids;
 pub mod operations;
 
 pub use accounting::{
-    AccumulationBalanceQuery, AccumulationBalanceRow, AccumulationRegisterPort,
-    AccumulationTurnoverQuery, AccumulationTurnoverRow, InfoRegisterEntry, InfoRegisterPort,
-    InfoRegisterQuery, JournalPostReceipt, JournalPostRequest, LedgerPostingPort, TrialBalanceRow,
+    AccumulationBalanceQuery, AccumulationBalanceRow, AccumulationBalanceTurnoverRow,
+    AccumulationRegisterPort, AccumulationTurnoverQuery, AccumulationTurnoverRow,
+    InfoRegisterEntry, InfoRegisterPort, InfoRegisterQuery, JournalPostReceipt, JournalPostRequest,
+    LedgerPostingPort, TrialBalanceRow,
 };
 pub use catalogs::{
     AccountKind, AccountPlanPort, AccountRecord, CatalogEntry, CatalogQuery, ContractRecord,
@@ -23,6 +25,11 @@ pub use catalogs::{
 };
 pub use documents::{
     DocumentDraft, DocumentLinkRecord, DocumentQuery, DocumentRecord, DocumentStorePort,
+};
+pub use extended::{
+    CalculationRegisterPort, CalculationRegisterRecord, DocumentDerivationLink,
+    DocumentDerivationPort, DomainTx, DomainTxManagerPort, DomainTxReceipt, OutboxPublisherPort,
+    PostingTransaction, SettingRecord, SettingsStorePort,
 };
 pub use operations::{
     AssetDirectoryPort, AssetRecord, BudgetLimitSnapshot, PaymentRequestDraft,

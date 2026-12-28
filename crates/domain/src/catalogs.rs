@@ -342,6 +342,9 @@ pub struct CatalogEntry {
     pub title: String,
     /// Optional parent folder ID for hierarchical catalogs.
     pub parent_id: Option<CatalogEntryId>,
+    /// Optional owning entry ID for subordinate catalogs (`owner_catalog`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<CatalogEntryId>,
     /// Whether this entry is a folder/group.
     pub is_folder: bool,
     /// Validated attribute map.
@@ -360,13 +363,16 @@ pub struct CatalogQuery {
     pub search: Option<String>,
     /// Optional parent folder filter.
     pub parent_id: Option<CatalogEntryId>,
+    /// Optional owner entry filter for subordinate catalogs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<CatalogEntryId>,
     /// Include inactive/archived entries.
     pub include_inactive: bool,
     /// Pagination request.
     pub page: PageRequest,
 }
 
-/// Read/write port over module-defined 1C-style custom catalogs.
+/// Read/write port over module-defined custom catalogs (including hierarchy & owner queries).
 pub trait CustomCatalogPort: Send + Sync {
     /// Fetches a single catalog entry.
     fn get_entry<'a>(
@@ -389,6 +395,30 @@ pub trait CustomCatalogPort: Send + Sync {
         ctx: &'a TenantCtx,
         query: CatalogQuery,
     ) -> BoxFuture<'a, Result<PageResponse<CatalogEntry>, ProblemDetails>>;
+
+    /// Lists direct children of `parent_id` (`None` returns root entries).
+    fn children_of<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        catalog_key: &'a str,
+        parent_id: Option<&'a CatalogEntryId>,
+    ) -> BoxFuture<'a, Result<Vec<CatalogEntry>, ProblemDetails>>;
+
+    /// Returns ordered ancestor chain from root down to parent of `id`.
+    fn ancestors_of<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        catalog_key: &'a str,
+        id: &'a CatalogEntryId,
+    ) -> BoxFuture<'a, Result<Vec<CatalogEntry>, ProblemDetails>>;
+
+    /// Lists subordinate catalog entries owned by `owner_id`.
+    fn by_owner<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        catalog_key: &'a str,
+        owner_id: &'a CatalogEntryId,
+    ) -> BoxFuture<'a, Result<Vec<CatalogEntry>, ProblemDetails>>;
 }
 
 #[cfg(test)]

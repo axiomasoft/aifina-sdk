@@ -258,7 +258,7 @@ pub struct ReportResultSet {
     pub totals: BTreeMap<String, ReportCellValue>,
 }
 
-/// Analytical SKD-style report execution port.
+/// Analytical report execution port supporting declarative reports and typed [`QueryDslSpec`].
 pub trait ReportQueryPort: Send + Sync {
     /// Executes a declarative report scoped to `ctx.org_id`.
     fn run_report<'a>(
@@ -266,6 +266,23 @@ pub trait ReportQueryPort: Send + Sync {
         ctx: &'a TenantCtx,
         request: ReportQueryRequest,
     ) -> BoxFuture<'a, Result<ReportResultSet, ProblemDetails>>;
+
+    /// Executes a validated typed [`erp_sdk_metadata::QueryDslSpec`] with bound parameters.
+    fn run_query_dsl<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        spec: &'a erp_sdk_metadata::QueryDslSpec,
+        params: BTreeMap<String, Value>,
+    ) -> BoxFuture<'a, Result<ReportResultSet, ProblemDetails>> {
+        let _ = (ctx, spec, params);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.reporting.query_dsl_unsupported",
+                "this ReportQueryPort backend does not implement QueryDslSpec execution",
+            )
+            .with_status(501))
+        })
+    }
 }
 
 /// Request to render a printable form for a business document.

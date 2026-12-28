@@ -4,10 +4,11 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use aifina_sdk::{AifinaHost, AifinaRuntimeConfig, BuiltAifinaModule};
 use aifina_sdk_domain::{
-    AccountPlanPort, AccumulationRegisterPort, AssetDirectoryPort, CurrencyRatePort,
-    CustomCatalogPort, DocumentStorePort, InfoRegisterPort, LedgerPostingPort, OrgDirectoryPort,
-    PartyDirectoryPort, PrintFormPort, ReportQueryPort, StockCatalogPort, TaxCalculationPort,
-    TreasuryPort,
+    AccountPlanPort, AccumulationRegisterPort, AssetDirectoryPort, CalculationRegisterPort,
+    CurrencyRatePort, CustomCatalogPort, DocumentDerivationPort, DocumentStorePort,
+    DomainTxManagerPort, InfoRegisterPort, LedgerPostingPort, OrgDirectoryPort,
+    OutboxPublisherPort, PartyDirectoryPort, PrintFormPort, ReportQueryPort, SettingsStorePort,
+    StockCatalogPort, TaxCalculationPort, TreasuryPort,
 };
 use aifina_sdk_workflow::DocumentLifecycleEngine;
 use erp_sdk_authz::{PolicySnapshotProvider, ScopePolicySnapshot};
@@ -25,6 +26,10 @@ use erp_sdk_runtime::{
     InMemoryQuotaMeteringPort, InMemoryWebhookIngressPort, ResolvedNavigation, block_on_sync,
 };
 
+use crate::extended_sandbox::{
+    InMemoryCalculationRegister, InMemoryDocumentDerivationStore, InMemoryDomainTxManager,
+    InMemoryOutboxPublisher, InMemorySettingsStore,
+};
 use crate::sandbox::{
     InMemoryAccountPlan, InMemoryAccumulationRegister, InMemoryAssetDirectory,
     InMemoryCurrencyRates, InMemoryCustomCatalogStore, InMemoryDocumentStore, InMemoryInfoRegister,
@@ -171,10 +176,20 @@ pub struct TestHost {
     pub treasury: Arc<InMemoryTreasuryStore>,
     /// In-memory fixed asset directory.
     pub assets: Arc<InMemoryAssetDirectory>,
-    /// In-memory SKD report engine.
+    /// In-memory analytical report engine.
     pub reports: Arc<InMemoryReportEngine>,
     /// In-memory print form renderer.
     pub print_forms: Arc<InMemoryPrintRenderer>,
+    /// In-memory calculation register.
+    pub calculation_registers: Arc<InMemoryCalculationRegister>,
+    /// In-memory versioned settings store.
+    pub settings: Arc<InMemorySettingsStore>,
+    /// In-memory document derivation & journal-link store.
+    pub derivations: Arc<InMemoryDocumentDerivationStore>,
+    /// In-memory durable outbox publisher.
+    pub outbox_publisher: Arc<InMemoryOutboxPublisher>,
+    /// Atomic unit-of-work transaction manager (snapshot + rollback).
+    pub tx_manager: Arc<InMemoryDomainTxManager>,
 }
 
 /// Builder for [`TestHost`].
@@ -246,6 +261,19 @@ impl TestHostBuilder {
         let assets = Arc::new(InMemoryAssetDirectory::default());
         let reports = Arc::new(InMemoryReportEngine::default());
         let print_forms = Arc::new(InMemoryPrintRenderer::default());
+        let calculation_registers = Arc::new(InMemoryCalculationRegister::default());
+        let settings = Arc::new(InMemorySettingsStore::default());
+        let derivations = Arc::new(InMemoryDocumentDerivationStore::default());
+        let outbox_publisher = Arc::new(InMemoryOutboxPublisher::default());
+        let tx_manager = Arc::new(InMemoryDomainTxManager::new(
+            Arc::clone(&documents),
+            Arc::clone(&ledger),
+            Arc::clone(&accumulation_registers),
+            Arc::clone(&info_registers),
+            Arc::clone(&calculation_registers),
+            Arc::clone(&derivations),
+            Arc::clone(&outbox_publisher),
+        ));
 
         let mut builder = AifinaHost::builder()
             .with_runtime_config(self.config)
@@ -311,6 +339,26 @@ impl TestHostBuilder {
             "domain.print_forms",
             Arc::clone(&print_forms) as _,
         )?;
+        di.register_default::<dyn CalculationRegisterPort>(
+            "domain.calculation_registers",
+            Arc::clone(&calculation_registers) as _,
+        )?;
+        di.register_default::<dyn SettingsStorePort>(
+            "domain.settings",
+            Arc::clone(&settings) as _,
+        )?;
+        di.register_default::<dyn DocumentDerivationPort>(
+            "domain.derivations",
+            Arc::clone(&derivations) as _,
+        )?;
+        di.register_default::<dyn OutboxPublisherPort>(
+            "domain.outbox",
+            Arc::clone(&outbox_publisher) as _,
+        )?;
+        di.register_default::<dyn DomainTxManagerPort>(
+            "domain.tx_manager",
+            Arc::clone(&tx_manager) as _,
+        )?;
 
         host.event_bus()
             .register_subscriber(None, Arc::clone(&spy_events) as _)?;
@@ -345,6 +393,11 @@ impl TestHostBuilder {
             assets,
             reports,
             print_forms,
+            calculation_registers,
+            settings,
+            derivations,
+            outbox_publisher,
+            tx_manager,
         })
     }
 }

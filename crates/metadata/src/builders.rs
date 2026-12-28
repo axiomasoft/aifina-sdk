@@ -193,6 +193,8 @@ impl CatalogBuilder {
                 key: key.to_owned(),
                 label: label.to_owned(),
                 hierarchical: false,
+                hierarchy_mode: erp_sdk_metadata::CatalogHierarchyMode::None,
+                owner_catalog: None,
                 code_length: 16,
                 fields: Vec::new(),
                 tabular_sections: Vec::new(),
@@ -206,6 +208,22 @@ impl CatalogBuilder {
     #[must_use]
     pub const fn hierarchical(mut self) -> Self {
         self.spec.hierarchical = true;
+        self.spec.hierarchy_mode = erp_sdk_metadata::CatalogHierarchyMode::GroupsAndItems;
+        self
+    }
+
+    /// Sets explicit hierarchy mode (`None`, `GroupsAndItems`, `ItemsOnly`).
+    #[must_use]
+    pub const fn hierarchy_mode(mut self, mode: erp_sdk_metadata::CatalogHierarchyMode) -> Self {
+        self.spec.hierarchy_mode = mode;
+        self.spec.hierarchical = !matches!(mode, erp_sdk_metadata::CatalogHierarchyMode::None);
+        self
+    }
+
+    /// Declares this catalog as subordinate to `owner_catalog_key`.
+    #[must_use]
+    pub fn owner_catalog(mut self, owner_catalog_key: &str) -> Self {
+        self.spec.owner_catalog = Some(owner_catalog_key.to_owned());
         self
     }
 
@@ -256,6 +274,8 @@ impl CatalogBuilder {
             gapless,
             reset_scope,
             min_width,
+            per_org_scope: true,
+            collision_policy: erp_sdk_metadata::NumberCollisionPolicy::Reject,
         });
         self
     }
@@ -304,11 +324,19 @@ impl DocumentBuilder {
                 tabular_sections: Vec::new(),
                 posts_to_ledger: false,
                 target_registers: Vec::new(),
+                movements: None,
                 required_capability: None,
                 print_templates: Vec::new(),
                 access: AccessRequirement::authenticated(),
             },
         }
+    }
+
+    /// Declares structured register and ledger movements emitted on post.
+    #[must_use]
+    pub fn movements(mut self, movements: erp_sdk_metadata::DocumentMovementsSpec) -> Self {
+        self.spec.movements = Some(movements);
+        self
     }
 
     /// Configures automatic numbering.
@@ -325,6 +353,8 @@ impl DocumentBuilder {
             gapless,
             reset_scope,
             min_width,
+            per_org_scope: true,
+            collision_policy: erp_sdk_metadata::NumberCollisionPolicy::Reject,
         });
         self
     }

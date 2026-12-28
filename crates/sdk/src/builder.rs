@@ -3,10 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use aifina_sdk_forms::BuiltForm;
+use aifina_sdk_forms::{BuiltDashboard, BuiltDocumentJournal, BuiltForm, BuiltListView};
 use aifina_sdk_metadata::{
     AccumulationRegisterSpec, CalculationRegisterSpec, CatalogSpec, DocumentSpec, InfoRegisterSpec,
-    MetadataBundle, ModuleLinkSpec, PrintTemplateSpec, ReportSpec,
+    MetadataBundle, MetadataExtensionPatch, ModuleLinkSpec, PrintTemplateSpec, ReportSpec,
 };
 use aifina_sdk_workflow::{
     ApprovalGraph, DocumentPostingHook, PeriodCloseHook, ScheduledJobHandler,
@@ -30,17 +30,27 @@ use crate::taxonomy::{AifinaEntitlementSlot, AifinaNavGroup, AifinaSlot};
 type LifecycleHook =
     Arc<dyn Fn(&ModuleLifecycleCtx) -> BoxFuture<'_, Result<(), ProblemDetails>> + Send + Sync>;
 
-/// 1C-grade metadata, forms, reports, print templates, approvals, posting hooks, and jobs
-/// bundled with a [`BuiltAifinaModule`].
+/// Metadata, forms, list views, journals, dashboards, extension patches, reports, print templates,
+/// approvals, posting hooks, and jobs bundled with a [`BuiltAifinaModule`].
 #[derive(Clone, Default)]
 pub struct AifinaModuleArtifacts {
     /// Declarative catalogs, documents, registers, and module links.
     pub metadata: MetadataBundle,
-    /// Validated Managed Forms 2.0 schemas contributed by this module.
+    /// Non-invasive additive patches targeting foreign entities.
+    pub metadata_patches: Vec<MetadataExtensionPatch>,
+    /// Validated forms contributed by this module.
     pub forms: Vec<BuiltForm>,
+    /// Validated form patch payloads keyed by target `schema_id`.
+    pub form_patches: BTreeMap<String, Vec<Value>>,
+    /// Declarative dynamic list views.
+    pub list_views: Vec<BuiltListView>,
+    /// Declarative multi-kind document journals.
+    pub journals: Vec<BuiltDocumentJournal>,
+    /// Declarative dashboards.
+    pub dashboards: Vec<BuiltDashboard>,
     /// Declarative print form templates.
     pub print_templates: Vec<PrintTemplateSpec>,
-    /// Declarative SKD-style reports.
+    /// Declarative analytical reports.
     pub reports: Vec<ReportSpec>,
     /// Acyclic approval graphs keyed by document kind.
     pub approval_routes: BTreeMap<String, ApprovalGraph>,
@@ -50,6 +60,8 @@ pub struct AifinaModuleArtifacts {
     pub scheduled_jobs: Vec<Arc<dyn ScheduledJobHandler>>,
     /// Accounting period-close validation and seal hooks.
     pub period_close_hooks: Vec<Arc<dyn PeriodCloseHook>>,
+    /// Explicit DI service overrides declared by this module `(service_key, impl_name)`.
+    pub service_overrides: Vec<(String, String)>,
 }
 
 /// Immutable, validated module built by [`AifinaModuleBuilder`].
@@ -729,6 +741,64 @@ impl AifinaModuleBuilder {
     {
         self.on_uninstall = Some(Arc::new(hook));
         self
+    }
+
+    /// Attaches a non-invasive [`MetadataExtensionPatch`] extending another module's entity.
+    #[must_use]
+    pub fn patch_metadata(mut self, patch: MetadataExtensionPatch) -> Self {
+        self.artifacts.metadata_patches.push(patch);
+        self
+    }
+
+    /// Attaches additive JSON patch nodes to another module's form schema (`target_schema_id`).
+    #[must_use]
+    pub fn patch_form(mut self, target_schema_id: &str, added_node: Value) -> Self {
+        self.artifacts
+            .form_patches
+            .entry(target_schema_id.to_owned())
+            .or_default()
+            .push(added_node);
+        self
+    }
+
+    /// Registers a dynamic list view definition.
+    #[must_use]
+    pub fn list_view(mut self, view: BuiltListView) -> Self {
+        self.artifacts.list_views.push(view);
+        self
+    }
+
+    /// Registers a multi-kind document journal.
+    #[must_use]
+    pub fn journal(mut self, journal: BuiltDocumentJournal) -> Self {
+        self.artifacts.journals.push(journal);
+        self
+    }
+
+    /// Registers a declarative dashboard.
+    #[must_use]
+    pub fn dashboard(mut self, dashboard: BuiltDashboard) -> Self {
+        self.artifacts.dashboards.push(dashboard);
+        self
+    }
+
+    /// Declares a DI service override `(service_key -> impl_name)` applied when the module boots.
+    #[must_use]
+    pub fn override_service(mut self, service_key: &str, impl_name: &str) -> Self {
+        self.artifacts
+            .service_overrides
+            .push((service_key.to_owned(), impl_name.to_owned()));
+        self
+    }
+
+    /// Replaces or registers a typed command handler (explicit override ergonomics).
+    #[must_use]
+    pub fn override_command<C, H>(self, handler: H) -> Self
+    where
+        C: Command,
+        H: CommandHandler<C> + 'static,
+    {
+        self.command(handler)
     }
 
     /// Validates the manifest and every declarative UI schema, returning [`BuiltAifinaModule`].

@@ -5,13 +5,17 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 use aifina_sdk_domain::{
-    AccountPlanPort, AccumulationRegisterPort, AssetDirectoryPort, CurrencyRatePort,
-    CustomCatalogPort, DocumentStorePort, InfoRegisterPort, LedgerPostingPort, OrgDirectoryPort,
-    PartyDirectoryPort, PrintFormPort, ReportQueryPort, StockCatalogPort, TaxCalculationPort,
-    TreasuryPort,
+    AccountPlanPort, AccumulationRegisterPort, AssetDirectoryPort, CalculationRegisterPort,
+    CurrencyRatePort, CustomCatalogPort, DocumentDerivationPort, DocumentStorePort,
+    DomainTxManagerPort, InfoRegisterPort, LedgerPostingPort, OrgDirectoryPort,
+    OutboxPublisherPort, PartyDirectoryPort, PrintFormPort, ReportQueryPort, SettingsStorePort,
+    StockCatalogPort, TaxCalculationPort, TreasuryPort,
 };
-use aifina_sdk_forms::BuiltForm;
-use aifina_sdk_metadata::{MetadataBundle, MetadataRegistry, PrintTemplateSpec, ReportSpec};
+use aifina_sdk_forms::{BuiltDashboard, BuiltDocumentJournal, BuiltForm, BuiltListView};
+use aifina_sdk_metadata::{
+    MetadataBundle, MetadataExtensionPatch, MetadataRegistry, PrintTemplateSpec, ReportSpec,
+    apply_extension_patches,
+};
 use aifina_sdk_workflow::{
     ApprovalGraph, DocumentLifecycleEngine, DocumentPostingHook, PeriodCloseHook,
     ScheduledJobHandler, ScheduledJobSpec,
@@ -40,16 +44,29 @@ use crate::contracts::{
 use crate::di::AifinaRuntimeConfig;
 use crate::taxonomy::{AifinaNavGroup, AifinaSlot};
 
-/// Serializable snapshot of all 1C-grade metadata, forms, reports, templates, jobs, and approvals.
+/// Serializable snapshot of all metadata, extension patches, forms, lists, journals, dashboards,
+/// reports, print templates, scheduled jobs, and approval routes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AifinaMetadataSnapshot {
     /// Deterministic RFC 8785 JCS SHA-256 digest of the merged metadata bundle.
     pub digest_sha256: String,
-    /// Merged catalogs, documents, registers, and module links.
+    /// Merged catalogs, documents, registers, and module links (after patches).
     pub bundle: MetadataBundle,
-    /// Validated Managed Forms 2.0 definitions.
+    /// Applied additive metadata extension patches.
+    #[serde(default)]
+    pub metadata_patches: Vec<MetadataExtensionPatch>,
+    /// Validated forms.
     pub forms: Vec<BuiltForm>,
+    /// Validated dynamic list views.
+    #[serde(default)]
+    pub list_views: Vec<BuiltListView>,
+    /// Validated multi-kind document journals.
+    #[serde(default)]
+    pub journals: Vec<BuiltDocumentJournal>,
+    /// Validated dashboards.
+    #[serde(default)]
+    pub dashboards: Vec<BuiltDashboard>,
     /// Declarative print form templates.
     pub print_templates: Vec<PrintTemplateSpec>,
     /// Declarative analytical reports.
@@ -61,9 +78,15 @@ pub struct AifinaMetadataSnapshot {
 }
 
 struct HostExtensionsState {
+    base_metadata: MetadataRegistry,
     metadata: MetadataRegistry,
+    metadata_patches: Vec<MetadataExtensionPatch>,
     digest_sha256: String,
     forms: Vec<BuiltForm>,
+    form_patches: BTreeMap<String, Vec<serde_json::Value>>,
+    list_views: Vec<BuiltListView>,
+    journals: Vec<BuiltDocumentJournal>,
+    dashboards: Vec<BuiltDashboard>,
     print_templates: Vec<PrintTemplateSpec>,
     reports: Vec<ReportSpec>,
     approval_routes: BTreeMap<String, ApprovalGraph>,
@@ -75,9 +98,15 @@ struct HostExtensionsState {
 impl Default for HostExtensionsState {
     fn default() -> Self {
         Self {
+            base_metadata: MetadataRegistry::new(),
             metadata: MetadataRegistry::new(),
+            metadata_patches: Vec::new(),
             digest_sha256: String::new(),
             forms: Vec::new(),
+            form_patches: BTreeMap::new(),
+            list_views: Vec::new(),
+            journals: Vec::new(),
+            dashboards: Vec::new(),
             print_templates: Vec::new(),
             reports: Vec::new(),
             approval_routes: BTreeMap::new(),
@@ -308,14 +337,56 @@ impl AifinaHost {
         AifinaHostBuilder::new()
     }
 
+    fn validate_and_merge_artifacts(
+        &self,
+        artifacts: &AifinaModuleArtifacts,
+    ) -> Result<
+        (
+            MetadataRegistry,
+            MetadataRegistry,
+            Vec<MetadataExtensionPatch>,
+            String,
+        ),
+        ProblemDetails,
+    > {
+        let ext = self.extensions.read().map_err(|_| {
+            ProblemDetails::from_code("aifina.infra.lock_poisoned", "extensions lock poisoned")
+                .with_status(500)
+        })?;
+        let mut next_base = ext.base_metadata.clone();
+        next_base.merge_and_validate(artifacts.metadata.clone())?;
+        let mut next_patches = ext.metadata_patches.clone();
+        next_patches.extend(artifacts.metadata_patches.clone());
+        let patched_bundle = apply_extension_patches(next_base.bundle(), &next_patches)?;
+        let digest = patched_bundle.validate()?;
+        let mut next_effective = MetadataRegistry::new();
+        next_effective.merge_and_validate(patched_bundle)?;
+        Ok((next_base, next_effective, next_patches, digest))
+    }
+
     fn ingest_artifacts(&self, artifacts: AifinaModuleArtifacts) -> Result<(), ProblemDetails> {
+        let (next_base, next_effective, next_patches, digest) =
+            self.validate_and_merge_artifacts(&artifacts)?;
+        for (svc_key, impl_name) in &artifacts.service_overrides {
+            self.inner
+                .services()
+                .select_override(svc_key.clone(), impl_name.clone())?;
+        }
         let mut ext = self.extensions.write().map_err(|_| {
             ProblemDetails::from_code("aifina.infra.lock_poisoned", "extensions lock poisoned")
                 .with_status(500)
         })?;
-        let digest = ext.metadata.merge_and_validate(artifacts.metadata)?;
+        ext.base_metadata = next_base;
+        ext.metadata = next_effective;
+        ext.metadata_patches = next_patches;
         ext.digest_sha256 = digest;
         ext.forms.extend(artifacts.forms);
+        for (schema_id, nodes) in artifacts.form_patches {
+            ext.form_patches.entry(schema_id).or_default().extend(nodes);
+        }
+        ext.list_views.extend(artifacts.list_views);
+        ext.journals.extend(artifacts.journals);
+        ext.dashboards.extend(artifacts.dashboards);
         ext.print_templates.extend(artifacts.print_templates);
         ext.reports.extend(artifacts.reports);
         ext.approval_routes.extend(artifacts.approval_routes);
@@ -337,12 +408,14 @@ impl AifinaHost {
         self.inner.register_batch(vec![module])
     }
 
-    /// Registers a full [`BuiltAifinaModule`] dynamically (runtime handlers + 1C artifacts).
+    /// Registers a full [`BuiltAifinaModule`] dynamically (validates metadata/patches BEFORE
+    /// mutating inner host buses so failed merges leave zero orphan handlers).
     pub fn register_aifina_module(
         &self,
         module: Arc<BuiltAifinaModule>,
     ) -> Result<Vec<ModuleId>, ProblemDetails> {
         let artifacts = module.artifacts().clone();
+        let _ = self.validate_and_merge_artifacts(&artifacts)?;
         let ids = self
             .inner
             .register_batch(vec![module as Arc<dyn ErpModule>])?;
@@ -387,7 +460,11 @@ impl AifinaHost {
             .map(|ext| AifinaMetadataSnapshot {
                 digest_sha256: ext.digest_sha256.clone(),
                 bundle: ext.metadata.bundle().clone(),
+                metadata_patches: ext.metadata_patches.clone(),
                 forms: ext.forms.clone(),
+                list_views: ext.list_views.clone(),
+                journals: ext.journals.clone(),
+                dashboards: ext.dashboards.clone(),
                 print_templates: ext.print_templates.clone(),
                 reports: ext.reports.clone(),
                 scheduled_jobs: ext
@@ -446,13 +523,19 @@ impl AifinaHost {
     /// registered posting hooks.
     pub fn lifecycle_engine(&self) -> Result<DocumentLifecycleEngine, ProblemDetails> {
         let di = self.inner.services();
-        let engine = DocumentLifecycleEngine::new(
+        let mut engine = DocumentLifecycleEngine::new(
             di.resolve_required::<dyn DocumentStorePort>("domain.documents")?,
             di.resolve_required::<dyn LedgerPostingPort>("domain.ledger")?,
             di.resolve_required::<dyn AccumulationRegisterPort>("domain.accumulation_registers")?,
             di.resolve_required::<dyn InfoRegisterPort>("domain.info_registers")?,
             self.inner.event_bus(),
         );
+        if let Some(tx_mgr) = di.resolve::<dyn DomainTxManagerPort>() {
+            engine = engine.with_tx_manager(tx_mgr);
+        }
+        if let Some(deriv) = di.resolve::<dyn DocumentDerivationPort>() {
+            engine = engine.with_derivations(deriv);
+        }
         if let Ok(ext) = self.extensions.read() {
             for hook in &ext.posting_hooks {
                 engine.register_hook(Arc::clone(hook))?;
@@ -661,5 +744,39 @@ impl AifinaHost {
     #[must_use]
     pub fn print_forms(&self) -> Option<Arc<dyn PrintFormPort>> {
         self.inner.services().resolve::<dyn PrintFormPort>()
+    }
+
+    /// Resolves the calculation register port.
+    #[must_use]
+    pub fn calculation_registers(&self) -> Option<Arc<dyn CalculationRegisterPort>> {
+        self.inner
+            .services()
+            .resolve::<dyn CalculationRegisterPort>()
+    }
+
+    /// Resolves the versioned settings/constants store port.
+    #[must_use]
+    pub fn settings(&self) -> Option<Arc<dyn SettingsStorePort>> {
+        self.inner.services().resolve::<dyn SettingsStorePort>()
+    }
+
+    /// Resolves the document derivation & journal-link port.
+    #[must_use]
+    pub fn derivations(&self) -> Option<Arc<dyn DocumentDerivationPort>> {
+        self.inner
+            .services()
+            .resolve::<dyn DocumentDerivationPort>()
+    }
+
+    /// Resolves the durable outbox publisher port.
+    #[must_use]
+    pub fn outbox_publisher(&self) -> Option<Arc<dyn OutboxPublisherPort>> {
+        self.inner.services().resolve::<dyn OutboxPublisherPort>()
+    }
+
+    /// Resolves the atomic unit-of-work transaction manager port.
+    #[must_use]
+    pub fn tx_manager(&self) -> Option<Arc<dyn DomainTxManagerPort>> {
+        self.inner.services().resolve::<dyn DomainTxManagerPort>()
     }
 }
