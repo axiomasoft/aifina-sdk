@@ -1,0 +1,19 @@
+[package]
+name = "aifina-sdk-contracts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Autonomous Enterprise sales-order contract descriptor and DTOs backed by a single axioma-core source."
+
+[dependencies]
+axioma-core = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+thiserror   = { workspace = true }
+
+[lints]
+workspace = true

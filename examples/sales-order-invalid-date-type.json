@@ -1,0 +1,13 @@
+{
+  "id": "ord_01J00000000000000000000001",
+  "stageId": "csg_01J00000000000000000000001",
+  "economicDate": 20260614,
+  "expectedRevision": 0,
+  "release": false,
+  "lines": [
+    {
+      "itemId": "sku_01J00000000000000000000001",
+      "quantity": "1250000000000"
+    }
+  ]
+}

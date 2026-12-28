@@ -1,0 +1,48 @@
+# =============================================================================
+# AiFina SDK — Autonomous Contract & DTO Workspace (`Cargo.toml`)
+# First cut (G20a): single contract owner (`aifina-sdk`), single base-type
+# source (`axioma-core` pinned at E=4f8a044b08d4), zero app/DB/PG drivers.
+# =============================================================================
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/aifina-sdk-contracts",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+license = "Apache-2.0"
+authors = ["AiFina SDK Team <platform@axiomasoft.ru>"]
+repository = "https://github.com/axiomasoft/aifina-sdk"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+float_arithmetic = "deny"
+lossy_float_literal = "deny"
+undocumented_unsafe_blocks = "deny"
+
+# -----------------------------------------------------------------------------
+# Pinned Dependencies (`default-features = false`; zero path deps, zero DB/PG)
+# -----------------------------------------------------------------------------
+[workspace.dependencies]
+axioma-core = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "4f8a044b08d43077ac7f4514da4ce864873b2046", default-features = false }
+serde       = { version = "1.0", default-features = false, features = ["derive", "std"] }
+serde_json  = { version = "1.0", default-features = false, features = ["std", "preserve_order"] }
+thiserror   = { version = "2.0", default-features = false, features = ["std"] }

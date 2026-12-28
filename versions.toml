@@ -1,0 +1,44 @@
+# =============================================================================
+# AiFina SDK — Contract & Compatibility Version Lanes (`versions.toml`)
+# Owned independently of `erp-sdk` (see cross-plan N25 release rules).
+# Each lane is an independent compatibility gate bumped only via explicit PR.
+# =============================================================================
+
+[owner]
+owner = "aifina-sdk"
+base_type_owner = "axioma-core"
+consumer_product = "aifina"
+license = "Apache-2.0"
+publish_allowed = false
+registry_decision = "open_source_commit_and_archive_only"
+support_until = "dev-unreleased"
+
+[package_version]
+# Crate version of `aifina-sdk-contracts` (distinct from `erp-sdk` 0.2.0 and kit label 0.2.0-dev).
+aifina_sdk_contracts = "0.1.0"
+sales_order_contract_version = 1
+
+[upstream_erp_sdk]
+repository = "https://github.com/axiomasoft/erp-sdk.git"
+rev = "4f8a044b08d43077ac7f4514da4ce864873b2046"
+crate_version = "0.2.0"
+kit_label = "0.2.0-dev"
+versions_toml_sha256 = "ffdc1fed9f72cec1d47b686305247ce709a147e9eadd738ff66d0f0590799ac2"
+manifest_kit_rev = "a1710bb2b8c401313eff983d3a1bdef016c19c2a"
+previous_rev = "77fccec83304ab4d82e4973383af726c9443e184"
+
+[consumer_baseline]
+repository = "https://github.com/axiomasoft/aifina.git"
+rev = "455fb1e0a33e6ef9c99574444cbfaa47f9718092"
+lock_sha256 = "df9211c0adbcc096adae968c4793fd78c68b76ab7973d1af53f645b71d0faa2a"
+
+[lanes]
+# Mirror of the 8 independent compatibility axes pinned to upstream ERP SDK E.
+sdk_version = "0.2.0-dev"
+schema_version = 1
+sync_protocol_version = 1
+plugin_manifest_version = 1
+ai_tool_schema_version = 1
+hardware_driver_version = 1
+installer_version = 1
+content_pack_version = 1
