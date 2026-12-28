@@ -8,6 +8,7 @@
 resolver = "3"
 members = [
     "crates/aifina-sdk-contracts",
+    "crates/aifina-sdk-kit",
     "clients/aifina-sdk-client",
 ]
 

@@ -1,0 +1,27 @@
+[package]
+name = "aifina-sdk-kit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Reproducible A2 kit packager, staged verifier/installer, and resumable downloader (G39b-G39d)."
+
+[[bin]]
+name = "aifina-sdk-kit"
+path = "src/main.rs"
+
+[dependencies]
+aifina-sdk-client    = { path = "../../clients/aifina-sdk-client" }
+aifina-sdk-contracts = { path = "../aifina-sdk-contracts" }
+axioma-core          = { workspace = true }
+hex                  = { workspace = true }
+serde                = { workspace = true }
+serde_json           = { workspace = true }
+sha2                 = { workspace = true }
+thiserror            = { workspace = true }
+
+[lints]
+workspace = true

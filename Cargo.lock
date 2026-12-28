@@ -27,6 +27,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aifina-sdk-kit"
+version = "0.1.0"
+dependencies = [
+ "aifina-sdk-client",
+ "aifina-sdk-contracts",
+ "axioma-core",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "axioma-core"
 version = "0.2.0"
 source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=4f8a044b08d43077ac7f4514da4ce864873b2046#4f8a044b08d43077ac7f4514da4ce864873b2046"
