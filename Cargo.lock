@@ -201,6 +201,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aifina-sdk-wasm-guest"
+version = "0.1.0"
+
+[[package]]
 name = "aifina-sdk-workflow"
 version = "0.1.0"
 dependencies = [

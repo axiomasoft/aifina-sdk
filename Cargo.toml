@@ -20,8 +20,10 @@ members = [
     "crates/sdk",
     "crates/testing",
     "crates/kit",
+    "crates/wasm-guest",
     "clients/aifina-sdk-client",
 ]
+exclude = ["examples/wasm_posting_plugin"]
 
 [workspace.package]
 version = "0.1.0"
