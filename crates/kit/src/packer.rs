@@ -14,7 +14,7 @@ use aifina_sdk_contracts::{
     CONSUMER_BASELINE_REV, UPSTREAM_ERP_SDK_CRATE_VERSION, UPSTREAM_ERP_SDK_KIT_LABEL,
     UPSTREAM_ERP_SDK_REV,
 };
-use axioma_core::canonicalize_jcs_string;
+use erp_sdk_core::canonicalize_jcs_string;
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{

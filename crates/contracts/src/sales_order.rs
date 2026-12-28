@@ -1,14 +1,14 @@
 //! Enterprise `ent_sales_order` contract descriptor and DTOs.
 //!
 //! Separates the static **description** of `economicDate` ([`EconomicDateFieldDescriptor`]) from
-//! the typed calendar date **value** ([`axioma_core::BusinessDate`], zero timezone shift).
+//! the typed calendar date **value** ([`erp_sdk_core::BusinessDate`], zero timezone shift).
 //! Validation rules mirror `aifina/configs/enterprise/src/orders.rs` (lines 7–56) and
 //! `aifina/configs/enterprise/enterprise-config.v2.yaml` without depending on any database,
 //! runtime, or product crate.
 
 use std::collections::BTreeMap;
 
-use axioma_core::{BusinessDate, PrefixedUlid, QtyMicro, QtyScaled11};
+use erp_sdk_core::{BusinessDate, PrefixedUlid, QtyMicro, QtyScaled11};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -73,7 +73,7 @@ pub const ECONOMIC_DATE_DESCRIPTOR: EconomicDateFieldDescriptor = EconomicDateFi
     indexed: true,
     schema_owner: crate::CONTRACT_OWNER,
     base_type_owner: crate::BASE_TYPE_OWNER,
-    base_type: "axioma_core::money::BusinessDate",
+    base_type: "erp_sdk_core::money::BusinessDate",
 };
 
 /// Static contract descriptor for `ent_sales_order` v1.
@@ -202,7 +202,7 @@ pub struct SalesOrderLineDto {
 
 /// Wire DTO for an Enterprise sales order draft (`ent_sales_order` v1).
 ///
-/// The `economic_date` field holds [`axioma_core::BusinessDate`] directly (`YYYY-MM-DD`, zero
+/// The `economic_date` field holds [`erp_sdk_core::BusinessDate`] directly (`YYYY-MM-DD`, zero
 /// timezone shift). No alternate date struct is defined in this crate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -211,7 +211,7 @@ pub struct SalesOrderDraftDto {
     pub id: String,
     /// Contract stage identifier (`csg_...`).
     pub stage_id: String,
-    /// Calendar economic date (`YYYY-MM-DD`, backed by `axioma_core::BusinessDate`).
+    /// Calendar economic date (`YYYY-MM-DD`, backed by `erp_sdk_core::BusinessDate`).
     pub economic_date: BusinessDate,
     /// Optimistic concurrency revision (`0` for a new order).
     pub expected_revision: i64,

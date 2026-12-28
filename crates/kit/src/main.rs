@@ -18,7 +18,7 @@ use aifina_sdk_kit::manifest::{
 };
 use aifina_sdk_kit::packer::{PackedKitArtifact, compare_packed_artifacts, pack_a2_kit_from_repo};
 use aifina_sdk_kit::verify_archive_against_manifest;
-use axioma_core::canonicalize_jcs_string;
+use erp_sdk_core::canonicalize_jcs_string;
 use serde_json::json;
 
 fn parse_flags(args: &[String]) -> Result<BTreeMap<String, String>, String> {

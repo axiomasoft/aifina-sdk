@@ -2,7 +2,7 @@
 //!
 //! Ownership boundaries:
 //! - Contract schema owner: `aifina-sdk` (`contracts/sales-order-v1.contract.json`).
-//! - Base type source (single owner): [`axioma_core`] pinned at ERP SDK commit
+//! - Base type source (single owner): [`erp_sdk_core`] pinned at ERP SDK commit
 //!   `4f8a044b08d43077ac7f4514da4ce864873b2046`.
 //!
 //! This crate intentionally defines no second copy of `BusinessDate`, `QtyScaled11`, `QtyMicro`,
@@ -17,7 +17,7 @@ pub mod docs_index;
 pub mod sales_order;
 
 // Re-export base types directly from the single upstream owner (`axioma-core`).
-pub use axioma_core::{BusinessDate, PrefixedUlid, QtyMicro, QtyScaled11};
+pub use erp_sdk_core::{BusinessDate, PrefixedUlid, QtyMicro, QtyScaled11};
 
 pub use agent_index::{
     AgentArticleRef, AgentDeclaredTool, AgentIndexEntry, AgentIndexError, AgentIndexSnapshot,

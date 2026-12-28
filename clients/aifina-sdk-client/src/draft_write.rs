@@ -10,7 +10,7 @@
 //! - `aifina/crates/aifina-api/src/routes/action_results.rs` (`403 permission_revoked`,
 //!   `409 payload_mismatch`, `action_result` envelope)
 
-use axioma_core::{
+use erp_sdk_core::{
     CommandReceiptId, DocumentId, OrgId, ProblemDetails, canonicalize_jcs_bytes, jcs_sha256_hex,
     scan_json_strict,
 };

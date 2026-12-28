@@ -20,7 +20,7 @@ use aifina_sdk_client::{
     decode_draft_write_response, decode_money_dto, decode_ui_screen_response,
     guard_content_response, headers_from, send_http_request, validate_idempotency_key,
 };
-use axioma_core::{CurrencyCode, WireMoney, canonicalize_jcs_bytes, jcs_sha256_hex};
+use erp_sdk_core::{CurrencyCode, WireMoney, canonicalize_jcs_bytes, jcs_sha256_hex};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 

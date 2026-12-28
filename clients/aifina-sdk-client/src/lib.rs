@@ -3,7 +3,7 @@
 //!
 //! All base scalar types (`BusinessDate`, `CommandReceiptId`, `DocumentId`, `OrgId`,
 //! `ProblemDetails`, `WireMoney`, `scan_json_strict`, `jcs_sha256_hex`) are reused directly from
-//! the single upstream owner [`axioma_core`]. This crate contains zero unsafe code, zero floats,
+//! the single upstream owner [`erp_sdk_core`]. This crate contains zero unsafe code, zero floats,
 //! zero database drivers, and zero runtime/async framework dependencies.
 //!
 //! Generator provenance: neither Microsoft Kiota (`1.36.1`) nor OpenAPI Generator
@@ -23,7 +23,7 @@ pub mod ui_screen;
 
 use std::collections::BTreeMap;
 
-use axioma_core::{ProblemDetails, WireMoney, scan_json_strict};
+use erp_sdk_core::{ProblemDetails, WireMoney, scan_json_strict};
 use thiserror::Error;
 
 pub use draft_write::{

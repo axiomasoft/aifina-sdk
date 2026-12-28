@@ -10,7 +10,7 @@ publish.workspace = true
 description = "Contract-matched Rust HTTP client decoders and guards for AiFina (G23a-G23d)."
 
 [dependencies]
-axioma-core = { workspace = true }
+erp-sdk-core = { workspace = true }
 hex         = { workspace = true }
 serde       = { workspace = true }
 serde_json  = { workspace = true }

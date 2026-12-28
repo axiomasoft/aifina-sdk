@@ -10,7 +10,7 @@ use aifina_sdk_contracts::{
     CONSUMER_BASELINE_REV, UPSTREAM_ERP_SDK_CRATE_VERSION, UPSTREAM_ERP_SDK_KIT_LABEL,
     UPSTREAM_ERP_SDK_REV,
 };
-use axioma_core::{CurrencyCode, WireMoney, canonicalize_jcs_string, scan_json_strict};
+use erp_sdk_core::{CurrencyCode, WireMoney, canonicalize_jcs_string, scan_json_strict};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

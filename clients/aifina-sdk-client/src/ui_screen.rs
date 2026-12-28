@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use axioma_core::{
+use erp_sdk_core::{
     BusinessDate, CommandReceiptId, DocumentId, OrgId, ProblemDetails, WireMoney, scan_json_strict,
 };
 use serde::{Deserialize, Serialize};

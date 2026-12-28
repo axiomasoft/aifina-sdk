@@ -8,7 +8,7 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::time::Duration;
 
-use axioma_core::canonicalize_jcs_string;
+use erp_sdk_core::canonicalize_jcs_string;
 use serde::{Deserialize, Serialize};
 
 use crate::installer::{

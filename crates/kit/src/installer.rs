@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use aifina_sdk_contracts::agent_index::{AgentIndexSnapshot, validate_agent_index_snapshot};
 use aifina_sdk_contracts::docs_index::DocsIndexSnapshot;
-use axioma_core::canonicalize_jcs_string;
+use erp_sdk_core::canonicalize_jcs_string;
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{

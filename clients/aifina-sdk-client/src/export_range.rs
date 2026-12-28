@@ -6,7 +6,7 @@
 //! - `aifina/crates/aifina-api/src/routes/reports.rs:55-68` (`pdf`)
 //! - `aifina/crates/aifina-api/src/wire/mod.rs:249-275` (`requested_byte_range`, `416 bytes */<len>`)
 
-use axioma_core::{ProblemDetails, canonicalize_jcs_bytes};
+use erp_sdk_core::{ProblemDetails, canonicalize_jcs_bytes};
 use serde_json::Value;
 
 use crate::{
