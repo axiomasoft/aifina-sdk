@@ -8,6 +8,7 @@
 resolver = "3"
 members = [
     "crates/aifina-sdk-contracts",
+    "clients/aifina-sdk-client",
 ]
 
 [workspace.package]
@@ -43,6 +44,8 @@ undocumented_unsafe_blocks = "deny"
 # -----------------------------------------------------------------------------
 [workspace.dependencies]
 axioma-core = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "4f8a044b08d43077ac7f4514da4ce864873b2046", default-features = false }
+hex         = { version = "0.4.3", default-features = false, features = ["alloc"] }
 serde       = { version = "1.0", default-features = false, features = ["derive", "std"] }
 serde_json  = { version = "1.0", default-features = false, features = ["std", "preserve_order"] }
+sha2        = { version = "0.11.3", default-features = false }
 thiserror   = { version = "2.0", default-features = false, features = ["std"] }

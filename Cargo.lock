@@ -3,6 +3,18 @@
 version = 4
 
 [[package]]
+name = "aifina-sdk-client"
+version = "0.1.0"
+dependencies = [
+ "axioma-core",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "aifina-sdk-contracts"
 version = "0.1.0"
 dependencies = [
