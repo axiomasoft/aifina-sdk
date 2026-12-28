@@ -60,10 +60,18 @@ pub struct UiScreenDraftItem {
     /// Suggested idempotency key (`post-cmd_...`).
     pub idempotency_key: String,
     /// Optional RSBU posting preview forwarded by `persona.rs`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "rsbu_preview",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub rsbu_preview: Option<Value>,
     /// Optional management posting preview forwarded by `persona.rs`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "mgmt_preview",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub mgmt_preview: Option<Value>,
 }
 

@@ -383,6 +383,143 @@ fn g23a_paginates_deduplicates_preserves_money_canary_and_separates_refusal() ->
 }
 
 #[test]
+fn g23a_decodes_persona_snake_case_previews_and_rejects_conflicts() -> TestResult {
+    let rsbu = json!([{
+        "debit_account": "41",
+        "credit_account": "60",
+        "amount": {
+            "currency": "RUB",
+            "minor": MONEY_CANARY_MINOR
+        }
+    }]);
+    let mgmt = json!([{
+        "debit_account": "41",
+        "credit_account": "60",
+        "amount": {
+            "currency": "RUB",
+            "minor": "25000"
+        }
+    }]);
+
+    // 1. Real persona.rs:199-207 snake_case preview keys must decode and round-trip verbatim.
+    let mut draft_with_previews = draft_item(DOC_1, CMD_1, MONEY_CANARY_MINOR);
+    if let Some(obj) = draft_with_previews.as_object_mut() {
+        obj.insert("rsbu_preview".into(), rsbu.clone());
+        obj.insert("mgmt_preview".into(), mgmt.clone());
+    }
+    let persona_resp = HttpResponse {
+        status: 200,
+        headers: headers_from(&[("content-type", "application/json; charset=utf-8")]),
+        body: canonicalize_jcs_bytes(&screen_page(
+            vec![draft_with_previews.clone()],
+            None,
+            Some(1),
+            Some(true),
+            Some(false),
+        ))?,
+    };
+    let page = match decode_ui_screen_response(&persona_resp)? {
+        UiScreenOutcome::Page(page) => page,
+        UiScreenOutcome::Refused { .. } => {
+            return Err("expected Page for persona.rs snake_case previews".into());
+        }
+    };
+    assert_eq!(page.drafts.len(), 1);
+    assert_eq!(page.drafts[0].rsbu_preview.as_ref(), Some(&rsbu));
+    assert_eq!(page.drafts[0].mgmt_preview.as_ref(), Some(&mgmt));
+
+    let reserialized = serde_json::to_value(&page.drafts[0])?;
+    assert_eq!(reserialized.get("rsbu_preview"), Some(&rsbu));
+    assert_eq!(reserialized.get("mgmt_preview"), Some(&mgmt));
+    assert!(reserialized.get("rsbuPreview").is_none());
+    assert!(reserialized.get("mgmtPreview").is_none());
+
+    // 2. Omitted preview keys (when statutory/mgmt read is denied) stay None and are omitted.
+    let without_previews = HttpResponse {
+        status: 200,
+        headers: headers_from(&[("content-type", "application/json; charset=utf-8")]),
+        body: canonicalize_jcs_bytes(&screen_page(
+            vec![draft_item(DOC_2, CMD_2, "10000")],
+            None,
+            Some(1),
+            Some(true),
+            Some(false),
+        ))?,
+    };
+    let page_without = match decode_ui_screen_response(&without_previews)? {
+        UiScreenOutcome::Page(page) => page,
+        UiScreenOutcome::Refused { .. } => return Err("expected Page without previews".into()),
+    };
+    assert_eq!(page_without.drafts[0].rsbu_preview, None);
+    assert_eq!(page_without.drafts[0].mgmt_preview, None);
+    let reserialized_without = serde_json::to_value(&page_without.drafts[0])?;
+    assert!(reserialized_without.get("rsbu_preview").is_none());
+    assert!(reserialized_without.get("mgmt_preview").is_none());
+
+    // 3. Reject camelCase-only keys, conflicting camelCase+snake_case duplicates, and unknown fields.
+    for (label, extra_fields) in [
+        ("camelCase rsbuPreview only", vec![("rsbuPreview", &rsbu)]),
+        ("camelCase mgmtPreview only", vec![("mgmtPreview", &mgmt)]),
+        (
+            "conflicting rsbu_preview + rsbuPreview",
+            vec![("rsbu_preview", &rsbu), ("rsbuPreview", &rsbu)],
+        ),
+        (
+            "conflicting mgmt_preview + mgmtPreview",
+            vec![("mgmt_preview", &mgmt), ("mgmtPreview", &mgmt)],
+        ),
+        (
+            "unknownExtraField on draft item",
+            vec![("unknownExtraField", &rsbu)],
+        ),
+    ] {
+        let mut draft = draft_item(DOC_1, CMD_1, MONEY_CANARY_MINOR);
+        if let Some(obj) = draft.as_object_mut() {
+            for (k, v) in extra_fields {
+                obj.insert(k.into(), v.clone());
+            }
+        }
+        let resp = HttpResponse {
+            status: 200,
+            headers: headers_from(&[("content-type", "application/json; charset=utf-8")]),
+            body: canonicalize_jcs_bytes(&screen_page(
+                vec![draft],
+                None,
+                Some(1),
+                Some(true),
+                Some(false),
+            ))?,
+        };
+        assert!(
+            matches!(
+                decode_ui_screen_response(&resp),
+                Err(ClientError::UnexpectedPayload(_))
+            ),
+            "must reject {label}"
+        );
+    }
+
+    // 4. Raw duplicate snake_case key must fail lexical I-JSON validation (scan_json_strict).
+    let mut dup_raw = String::from_utf8(canonicalize_jcs_bytes(&draft_with_previews)?)?;
+    if let Some(tail) = dup_raw.strip_suffix('}') {
+        dup_raw = format!(r#"{tail},"rsbu_preview":[]}}"#);
+    }
+    let dup_page_body = format!(
+        r#"{{"screen":{{"key":"studio.chief_workbench"}},"drafts":[{dup_raw}],"dimensions":[],"orgId":"{ORG_ID}","permissionsVersion":"p7","canCreateDraft":true}}"#
+    );
+    let dup_resp = HttpResponse {
+        status: 200,
+        headers: headers_from(&[("content-type", "application/json; charset=utf-8")]),
+        body: dup_page_body.into_bytes(),
+    };
+    assert!(matches!(
+        decode_ui_screen_response(&dup_resp),
+        Err(ClientError::UnsafeJson(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn g23b_handles_dropped_write_replay_conflict_and_revocation() -> TestResult {
     // Reject literal 3-char "k16" per aifina/crates/aifina-api/src/idempotency/fingerprint.rs.
     assert!(matches!(
