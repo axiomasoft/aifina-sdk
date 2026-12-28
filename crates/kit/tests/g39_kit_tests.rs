@@ -287,7 +287,7 @@ fn g39c_staged_installer_rejects_defects_without_touching_active_version()
     let orig_files = extract_and_verify_canonical_tar(&candidate.archive_bytes)?;
 
     // 3. Defect A: remove a package source file (transitive/core crate entry).
-    let missing_path = "crates/aifina-sdk-contracts/src/sales_order.rs";
+    let missing_path = "crates/contracts/src/sales_order.rs";
     let missing_tar = create_canonical_tar(
         &orig_files
             .iter()
@@ -954,7 +954,7 @@ fn g39e_offline_media_install_missing_index_and_recovery() -> Result<(), Box<dyn
     );
     assert!(
         slot_dir
-            .join("crates/aifina-sdk-contracts/src/sales_order.rs")
+            .join("crates/contracts/src/sales_order.rs")
             .is_file()
     );
     assert!(slot_dir.join("examples/sales-order-valid.json").is_file());

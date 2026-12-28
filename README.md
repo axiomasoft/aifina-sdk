@@ -4,7 +4,7 @@ Autonomous contract and DTO kit for AiFina (`publish = false`, source commit and
 
 ## Ownership and Pins
 
-- **Contract schema owner:** `aifina-sdk` (`contracts/sales-order-v1.contract.json`, `crates/aifina-sdk-contracts`).
+- **Contract schema owner:** `aifina-sdk` (`contracts/sales-order-v1.contract.json`, `crates/contracts`).
 - **Base type source (single owner):** `axioma-core` (`BusinessDate`, `QtyScaled11`, `QtyMicro`, `PrefixedUlid`) pinned to `https://github.com/axiomasoft/erp-sdk.git` rev `4f8a044b08d43077ac7f4514da4ce864873b2046` (`default-features = false`).
 - **Consumer baseline (unchanged in G20a):** `https://github.com/axiomasoft/aifina.git` rev `455fb1e0a33e6ef9c99574444cbfaa47f9718092` (`Cargo.lock` SHA-256 `df9211c0adbcc096adae968c4793fd78c68b76ab7973d1af53f645b71d0faa2a`).
 - **No app server, no DB engine, no PG/SQLite driver, no path dependency to sibling repos.**
@@ -13,7 +13,7 @@ Autonomous contract and DTO kit for AiFina (`publish = false`, source commit and
 ## Layout
 
 - `contracts/` — canonical versioned contract descriptors (`sales-order-v1.contract.json`).
-- `crates/aifina-sdk-contracts/` — pure DTO & descriptor crate re-exporting `axioma-core` types.
+- `crates/contracts/` — pure DTO & descriptor crate re-exporting `axioma-core` types.
 - `clients/` — reserved for generated HTTP clients (G23+).
 - `cli/` — reserved for authoring CLI helpers (G26+).
 - `templates/` — reserved for extension templates.

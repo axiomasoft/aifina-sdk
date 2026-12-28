@@ -100,32 +100,32 @@ pub const PACK_FILE_LIST: &[(&str, KitComponent, &str)] = &[
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-contracts/Cargo.toml",
+        "crates/contracts/Cargo.toml",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-contracts/src/agent_index.rs",
+        "crates/contracts/src/agent_index.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-contracts/src/compatibility.rs",
+        "crates/contracts/src/compatibility.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-contracts/src/docs_index.rs",
+        "crates/contracts/src/docs_index.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-contracts/src/lib.rs",
+        "crates/contracts/src/lib.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-contracts/src/sales_order.rs",
+        "crates/contracts/src/sales_order.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
@@ -165,37 +165,37 @@ pub const PACK_FILE_LIST: &[(&str, KitComponent, &str)] = &[
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-kit/Cargo.toml",
+        "crates/kit/Cargo.toml",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-kit/src/downloader.rs",
+        "crates/kit/src/downloader.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-kit/src/installer.rs",
+        "crates/kit/src/installer.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-kit/src/lib.rs",
+        "crates/kit/src/lib.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-kit/src/main.rs",
+        "crates/kit/src/main.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-kit/src/manifest.rs",
+        "crates/kit/src/manifest.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
     (
-        "crates/aifina-sdk-kit/src/packer.rs",
+        "crates/kit/src/packer.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
@@ -313,8 +313,8 @@ pub fn validate_archive_rel_path(path: &str) -> Result<String, KitError> {
 pub fn scan_for_private_references(path: &str, bytes: &[u8]) -> Result<(), KitError> {
     // Only scan textual config/manifest/doc/json/toml/yaml/lock files; avoid scanning this
     // module's own pattern literals.
-    if path == "crates/aifina-sdk-kit/src/packer.rs"
-        || path == "crates/aifina-sdk-kit/src/downloader.rs"
+    if path == "crates/kit/src/packer.rs"
+        || path == "crates/kit/src/downloader.rs"
     {
         return Ok(());
     }

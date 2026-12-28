@@ -7,8 +7,8 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/aifina-sdk-contracts",
-    "crates/aifina-sdk-kit",
+    "crates/contracts",
+    "crates/kit",
     "clients/aifina-sdk-client",
 ]
 
