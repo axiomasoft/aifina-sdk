@@ -7,9 +7,19 @@
 pub mod accounting;
 pub mod catalogs;
 pub mod documents;
+pub mod ecosystem;
 pub mod extended;
 pub mod ids;
 pub mod operations;
+
+pub use ecosystem::{
+    AssistantContextProviderPort, ConsolidationHook, DataImportSourcePort, EcosystemSearchItem,
+    EliminationAdjustment, HitlApprovalPort, HitlApprovalReceipt, HitlApprovalRequest,
+    InboundWebhookHandler, InboundWebhookReceipt, InboundWebhookRequest, McpToolSpec,
+    OcrExtractionEvent, OpeningBalanceImportReceipt, OpeningBalanceLine, OpeningBalanceLoaderPort,
+    OutboundWebhookMessage, OutboundWebhookPort, PartnerContext, PartnerContextPort, PiiVaultPort,
+    PiiVaultToken, RealtimeIntentPort, SearchProviderPort, WormArchivePort, WormArchiveReceipt,
+};
 
 pub use accounting::{
     AccumulationBalanceQuery, AccumulationBalanceRow, AccumulationBalanceTurnoverRow,

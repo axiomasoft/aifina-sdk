@@ -5,6 +5,7 @@
 
 pub mod assertions;
 pub mod compliance;
+pub mod ecosystem_sandbox;
 pub mod extended_sandbox;
 pub mod fixtures;
 pub mod harness;
@@ -16,6 +17,12 @@ pub use assertions::{
     assert_metadata_valid, assert_register_balance, assert_ui_slot_security,
 };
 pub use compliance::{ComplianceSuitePorts, run_domain_ports_compliance_suite};
+pub use ecosystem_sandbox::{
+    InMemoryAssistantContextProvider, InMemoryConsolidationHook, InMemoryHitlApprovalStore,
+    InMemoryOpeningBalanceLoader, InMemoryOutboundWebhookQueue, InMemoryPartnerContextStore,
+    InMemoryPiiVault, InMemoryRealtimeIntentHub, InMemorySearchProvider, InMemoryWormArchive,
+    RecordedIntent,
+};
 pub use extended_sandbox::{
     InMemoryCalculationRegister, InMemoryDocumentDerivationStore, InMemoryDomainTxManager,
     InMemoryOutboxPublisher, InMemorySettingsStore,

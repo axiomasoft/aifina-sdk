@@ -62,6 +62,18 @@ pub struct AifinaModuleArtifacts {
     pub period_close_hooks: Vec<Arc<dyn PeriodCloseHook>>,
     /// Explicit DI service overrides declared by this module `(service_key, impl_name)`.
     pub service_overrides: Vec<(String, String)>,
+    /// Declarative MCP tools exposed to AI assistants behind fail-closed authz.
+    pub mcp_tools: Vec<aifina_sdk_domain::McpToolSpec>,
+    /// Module-contributed global search providers for command palette integration.
+    pub ecosystem_search_providers: Vec<Arc<dyn aifina_sdk_domain::SearchProviderPort>>,
+    /// Inbound webhook handlers verified by HMAC + idempotency.
+    pub inbound_webhooks: Vec<Arc<dyn aifina_sdk_domain::InboundWebhookHandler>>,
+    /// Holding intercompany consolidation hooks.
+    pub consolidation_hooks: Vec<Arc<dyn aifina_sdk_domain::ConsolidationHook>>,
+    /// AI assistant/copilot context providers filtered by caller permissions and FLS.
+    pub assistant_context_providers: Vec<Arc<dyn aifina_sdk_domain::AssistantContextProviderPort>>,
+    /// External data import source connectors feeding the migration wizard and ETL.
+    pub data_import_sources: Vec<Arc<dyn aifina_sdk_domain::DataImportSourcePort>>,
 }
 
 /// Immutable, validated module built by [`AifinaModuleBuilder`].
@@ -799,6 +811,63 @@ impl AifinaModuleBuilder {
         H: CommandHandler<C> + 'static,
     {
         self.command(handler)
+    }
+
+    /// Declares an AI / MCP tool exposed through the host `/mcp/v1` registry.
+    #[must_use]
+    pub fn mcp_tool(mut self, tool: aifina_sdk_domain::McpToolSpec) -> Self {
+        self.artifacts.mcp_tools.push(tool);
+        self
+    }
+
+    /// Registers a module search provider for the host command palette.
+    #[must_use]
+    pub fn ecosystem_search_provider(
+        mut self,
+        provider: Arc<dyn aifina_sdk_domain::SearchProviderPort>,
+    ) -> Self {
+        self.artifacts.ecosystem_search_providers.push(provider);
+        self
+    }
+
+    /// Registers an HMAC-verified inbound webhook handler.
+    #[must_use]
+    pub fn inbound_webhook(
+        mut self,
+        handler: Arc<dyn aifina_sdk_domain::InboundWebhookHandler>,
+    ) -> Self {
+        self.artifacts.inbound_webhooks.push(handler);
+        self
+    }
+
+    /// Registers a holding intercompany consolidation hook.
+    #[must_use]
+    pub fn consolidation_hook(
+        mut self,
+        hook: Arc<dyn aifina_sdk_domain::ConsolidationHook>,
+    ) -> Self {
+        self.artifacts.consolidation_hooks.push(hook);
+        self
+    }
+
+    /// Registers an AI assistant/copilot context provider.
+    #[must_use]
+    pub fn assistant_context_provider(
+        mut self,
+        provider: Arc<dyn aifina_sdk_domain::AssistantContextProviderPort>,
+    ) -> Self {
+        self.artifacts.assistant_context_providers.push(provider);
+        self
+    }
+
+    /// Registers an external data import source connector.
+    #[must_use]
+    pub fn data_import_source(
+        mut self,
+        source: Arc<dyn aifina_sdk_domain::DataImportSourcePort>,
+    ) -> Self {
+        self.artifacts.data_import_sources.push(source);
+        self
     }
 
     /// Validates the manifest and every declarative UI schema, returning [`BuiltAifinaModule`].

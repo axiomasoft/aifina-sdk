@@ -93,6 +93,12 @@ struct HostExtensionsState {
     posting_hooks: Vec<Arc<dyn DocumentPostingHook>>,
     scheduled_jobs: Vec<Arc<dyn ScheduledJobHandler>>,
     period_close_hooks: Vec<Arc<dyn PeriodCloseHook>>,
+    mcp_tools: Vec<aifina_sdk_domain::McpToolSpec>,
+    ecosystem_search_providers: Vec<Arc<dyn aifina_sdk_domain::SearchProviderPort>>,
+    inbound_webhooks: Vec<Arc<dyn aifina_sdk_domain::InboundWebhookHandler>>,
+    consolidation_hooks: Vec<Arc<dyn aifina_sdk_domain::ConsolidationHook>>,
+    assistant_context_providers: Vec<Arc<dyn aifina_sdk_domain::AssistantContextProviderPort>>,
+    data_import_sources: Vec<Arc<dyn aifina_sdk_domain::DataImportSourcePort>>,
 }
 
 impl Default for HostExtensionsState {
@@ -113,6 +119,12 @@ impl Default for HostExtensionsState {
             posting_hooks: Vec::new(),
             scheduled_jobs: Vec::new(),
             period_close_hooks: Vec::new(),
+            mcp_tools: Vec::new(),
+            ecosystem_search_providers: Vec::new(),
+            inbound_webhooks: Vec::new(),
+            consolidation_hooks: Vec::new(),
+            assistant_context_providers: Vec::new(),
+            data_import_sources: Vec::new(),
         }
     }
 }
@@ -397,6 +409,16 @@ impl AifinaHost {
         ext.period_close_hooks.extend(artifacts.period_close_hooks);
         ext.period_close_hooks
             .sort_by(|a, b| (a.priority(), a.hook_id()).cmp(&(b.priority(), b.hook_id())));
+        ext.mcp_tools.extend(artifacts.mcp_tools);
+        ext.ecosystem_search_providers
+            .extend(artifacts.ecosystem_search_providers);
+        ext.inbound_webhooks.extend(artifacts.inbound_webhooks);
+        ext.consolidation_hooks
+            .extend(artifacts.consolidation_hooks);
+        ext.assistant_context_providers
+            .extend(artifacts.assistant_context_providers);
+        ext.data_import_sources
+            .extend(artifacts.data_import_sources);
         Ok(())
     }
 
@@ -778,5 +800,69 @@ impl AifinaHost {
     #[must_use]
     pub fn tx_manager(&self) -> Option<Arc<dyn DomainTxManagerPort>> {
         self.inner.services().resolve::<dyn DomainTxManagerPort>()
+    }
+
+    /// Returns all MCP tools contributed by registered SDK modules.
+    #[must_use]
+    pub fn mcp_tools(&self) -> Vec<aifina_sdk_domain::McpToolSpec> {
+        self.extensions
+            .read()
+            .map(|ext| ext.mcp_tools.clone())
+            .unwrap_or_default()
+    }
+
+    /// Returns all module-contributed ecosystem search providers.
+    #[must_use]
+    pub fn ecosystem_search_providers(
+        &self,
+    ) -> Vec<Arc<dyn aifina_sdk_domain::SearchProviderPort>> {
+        self.extensions
+            .read()
+            .map(|ext| ext.ecosystem_search_providers.clone())
+            .unwrap_or_default()
+    }
+
+    /// Looks up a registered inbound webhook handler by `(module_id, hook_key)`.
+    #[must_use]
+    pub fn inbound_webhook_handler(
+        &self,
+        module_id: &str,
+        hook_key: &str,
+    ) -> Option<Arc<dyn aifina_sdk_domain::InboundWebhookHandler>> {
+        self.extensions.read().ok().and_then(|ext| {
+            ext.inbound_webhooks
+                .iter()
+                .find(|h| h.module_id() == module_id && h.hook_key() == hook_key)
+                .cloned()
+        })
+    }
+
+    /// Returns all registered holding consolidation hooks.
+    #[must_use]
+    pub fn consolidation_hooks(&self) -> Vec<Arc<dyn aifina_sdk_domain::ConsolidationHook>> {
+        self.extensions
+            .read()
+            .map(|ext| ext.consolidation_hooks.clone())
+            .unwrap_or_default()
+    }
+
+    /// Returns all registered AI assistant/copilot context providers.
+    #[must_use]
+    pub fn assistant_context_providers(
+        &self,
+    ) -> Vec<Arc<dyn aifina_sdk_domain::AssistantContextProviderPort>> {
+        self.extensions
+            .read()
+            .map(|ext| ext.assistant_context_providers.clone())
+            .unwrap_or_default()
+    }
+
+    /// Returns all registered external data import source connectors.
+    #[must_use]
+    pub fn data_import_sources(&self) -> Vec<Arc<dyn aifina_sdk_domain::DataImportSourcePort>> {
+        self.extensions
+            .read()
+            .map(|ext| ext.data_import_sources.clone())
+            .unwrap_or_default()
     }
 }
