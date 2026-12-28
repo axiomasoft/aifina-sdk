@@ -1,11 +1,17 @@
-//! Thin CLI entry point for `aifina-sdk-kit` (`pack`, `verify`, `install`, `compare`).
+//! Thin CLI entry point for `aifina-sdk-kit`
+//! (`pack`, `verify`, `install`, `install-media`, `status`, `verify-active`, `rollback`, `compare`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use aifina_sdk_kit::installer::{InstallOutcome, InstallerPolicy, stage_and_install};
+use aifina_sdk_kit::installer::{
+    InstallFaultHook, InstallOutcome, InstallerPolicy, VerifyOrRollbackOutcome,
+    install_from_media_dir_with_hook, read_active_pointer, read_install_ledger,
+    rollback_to_previous, stage_and_install_with_hook, verify_active_installation,
+    verify_or_rollback_to_previous,
+};
 use aifina_sdk_kit::manifest::{
     A2_KIT_RELEASE, AIFINA_SDK_OWNER, DEFAULT_TARGET_TRIPLE, ExternalSignatureEnvelope,
     KitBundleManifestV1,
@@ -23,6 +29,11 @@ fn parse_flags(args: &[String]) -> Result<BTreeMap<String, String>, String> {
         if !key.starts_with("--") {
             return Err(format!("unexpected positional argument: {key}"));
         }
+        if key == "--on-mismatch" {
+            map.insert(key.clone(), "true".to_owned());
+            i += 1;
+            continue;
+        }
         let val = args
             .get(i + 1)
             .ok_or_else(|| format!("missing value for flag {key}"))?;
@@ -37,6 +48,15 @@ fn require_flag<'a>(flags: &'a BTreeMap<String, String>, key: &str) -> Result<&'
         .get(key)
         .map(String::as_str)
         .ok_or_else(|| format!("missing required flag {key}"))
+}
+
+fn parse_fault_hook(flags: &BTreeMap<String, String>) -> Result<InstallFaultHook, String> {
+    match flags.get("--fault").map(String::as_str) {
+        None | Some("none") => Ok(InstallFaultHook::None),
+        Some("abort-unpack") => Ok(InstallFaultHook::AbortDuringUnpack),
+        Some("abort-after-switch") => Ok(InstallFaultHook::AbortAfterSwitchBeforeResponse),
+        Some(other) => Err(format!("unknown --fault mode: {other}")),
+    }
 }
 
 fn default_policy(trusted_publisher: &str, target_triple: &str) -> InstallerPolicy {
@@ -73,9 +93,39 @@ fn load_artifact(
     })
 }
 
+fn format_install_outcome(outcome: InstallOutcome) -> serde_json::Value {
+    match outcome {
+        InstallOutcome::Installed(p) => json!({
+            "status": "installed",
+            "kitVersion": p.kit_version,
+            "sdkRelease": p.sdk_release,
+            "activeSlot": p.active_slot,
+            "payloadDigestSha256": p.payload_digest_sha256,
+            "docsSnapshotId": p.docs_snapshot_id,
+            "docsIndexSha256": p.docs_index_sha256,
+            "agentIndexSha256": p.agent_index_sha256,
+            "previousVersion": p.previous_version,
+        }),
+        InstallOutcome::AlreadyInstalled(p) => json!({
+            "status": "already_installed",
+            "kitVersion": p.kit_version,
+            "sdkRelease": p.sdk_release,
+            "activeSlot": p.active_slot,
+            "payloadDigestSha256": p.payload_digest_sha256,
+            "docsSnapshotId": p.docs_snapshot_id,
+            "docsIndexSha256": p.docs_index_sha256,
+            "agentIndexSha256": p.agent_index_sha256,
+            "previousVersion": p.previous_version,
+        }),
+    }
+}
+
 fn run(args: &[String]) -> Result<serde_json::Value, String> {
     let Some(cmd) = args.first().map(String::as_str) else {
-        return Err("usage: aifina-sdk-kit <pack|verify|install|compare> [flags]".to_owned());
+        return Err(
+            "usage: aifina-sdk-kit <pack|verify|install|install-media|status|verify-active|rollback|compare> [flags]"
+                .to_owned(),
+        );
     };
     let flags = parse_flags(&args[1..])?;
     match cmd {
@@ -143,29 +193,75 @@ fn run(args: &[String]) -> Result<serde_json::Value, String> {
                 .get("--target-triple")
                 .map(String::as_str)
                 .unwrap_or(DEFAULT_TARGET_TRIPLE);
+            let hook = parse_fault_hook(&flags)?;
             let artifact = load_artifact(archive_path, manifest_path, sig_path)?;
             let policy = default_policy(publisher, target);
-            match stage_and_install(
+            let outcome = stage_and_install_with_hook(
                 &state_dir,
                 &artifact.archive_bytes,
                 &artifact.manifest_bytes,
                 &artifact.signature_envelope,
                 &policy,
+                hook,
             )
-            .map_err(|e| e.to_string())?
-            {
-                InstallOutcome::Installed(p) => Ok(json!({
+            .map_err(|e| e.to_string())?;
+            Ok(format_install_outcome(outcome))
+        }
+        "install-media" => {
+            let media_dir = PathBuf::from(require_flag(&flags, "--media-dir")?);
+            let state_dir = PathBuf::from(require_flag(&flags, "--state-dir")?);
+            let publisher = require_flag(&flags, "--trusted-publisher")?;
+            let target = flags
+                .get("--target-triple")
+                .map(String::as_str)
+                .unwrap_or(DEFAULT_TARGET_TRIPLE);
+            let hook = parse_fault_hook(&flags)?;
+            let policy = default_policy(publisher, target);
+            let outcome = install_from_media_dir_with_hook(&media_dir, &state_dir, &policy, hook)
+                .map_err(|e| e.to_string())?;
+            Ok(format_install_outcome(outcome))
+        }
+        "status" => {
+            let state_dir = PathBuf::from(require_flag(&flags, "--state-dir")?);
+            let pointer = read_active_pointer(&state_dir).map_err(|e| e.to_string())?;
+            let ledger = read_install_ledger(&state_dir).map_err(|e| e.to_string())?;
+            match pointer {
+                Some(p) => Ok(json!({
                     "status": "installed",
-                    "kitVersion": p.kit_version,
-                    "activeSlot": p.active_slot,
-                    "payloadDigestSha256": p.payload_digest_sha256,
+                    "installLedgerCount": ledger.install_count,
+                    "pointer": p,
                 })),
-                InstallOutcome::AlreadyInstalled(p) => Ok(json!({
-                    "status": "already_installed",
-                    "kitVersion": p.kit_version,
-                    "activeSlot": p.active_slot,
-                    "payloadDigestSha256": p.payload_digest_sha256,
+                None => Ok(json!({
+                    "status": "not_installed",
+                    "installLedgerCount": ledger.install_count,
                 })),
+            }
+        }
+        "verify-active" => {
+            let state_dir = PathBuf::from(require_flag(&flags, "--state-dir")?);
+            let report = verify_active_installation(&state_dir).map_err(|e| e.to_string())?;
+            serde_json::to_value(report).map_err(|e| e.to_string())
+        }
+        "rollback" => {
+            let state_dir = PathBuf::from(require_flag(&flags, "--state-dir")?);
+            if flags.contains_key("--on-mismatch") {
+                match verify_or_rollback_to_previous(&state_dir).map_err(|e| e.to_string())? {
+                    VerifyOrRollbackOutcome::Verified(report) => Ok(json!({
+                        "status": "verified",
+                        "report": report,
+                    })),
+                    VerifyOrRollbackOutcome::RolledBack { failure, outcome } => Ok(json!({
+                        "status": "rolled_back",
+                        "failure": failure,
+                        "outcome": outcome,
+                    })),
+                }
+            } else {
+                let outcome = rollback_to_previous(&state_dir).map_err(|e| e.to_string())?;
+                Ok(json!({
+                    "status": "rolled_back",
+                    "outcome": outcome,
+                }))
             }
         }
         "compare" => {

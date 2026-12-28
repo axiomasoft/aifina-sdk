@@ -14,8 +14,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use aifina_sdk_client::{HTTP_MIDDLEWARE_ORDER, MONEY_CANARY_MINOR, SUPPORTED_API_VERSION};
 use aifina_sdk_kit::downloader::{DownloadOutcome, ResumableDownloadRequest, download_and_install};
 use aifina_sdk_kit::installer::{
-    InstallOutcome, InstallerPolicy, read_active_pointer, read_install_ledger, stage_and_install,
-    verify_directory_against_manifest,
+    DOCS_INDEX_PATH, InstallFaultHook, InstallOutcome, InstallerPolicy, VerifyOrRollbackOutcome,
+    install_from_media_dir, install_from_media_dir_with_hook, read_active_pointer,
+    read_install_ledger, stage_and_install, stage_and_install_with_hook,
+    verify_active_installation, verify_directory_against_manifest, verify_or_rollback_to_previous,
 };
 use aifina_sdk_kit::manifest::{
     A2_KIT_RELEASE, AIFINA_SDK_OWNER, DEFAULT_TARGET_TRIPLE, KitComponent, KitProfileV1,
@@ -660,5 +662,310 @@ fn g39d_resumable_download_rejects_mixed_version_and_recovers_after_switch()
 
     let _ = fs::remove_dir_all(&state_dir);
     let _ = fs::remove_dir_all(&state_dir_corrupt);
+    Ok(())
+}
+
+#[test]
+fn g39e_atomic_switch_faults_idempotency_and_rollback() -> Result<(), Box<dyn std::error::Error>> {
+    let state_dir = unique_temp_dir("g39e-switch")?;
+    let policy = default_policy("axioma-release-signer");
+    let root = repo_root();
+
+    // Empty machine starts explicitly uninstalled.
+    assert!(read_active_pointer(&state_dir)?.is_none());
+    let empty_err = verify_active_installation(&state_dir)
+        .err()
+        .ok_or("expected not_installed on empty dir")?;
+    assert_eq!(empty_err.code, "aifina.kit.not_installed");
+
+    // 1. Install a valid prior release (A2-0.0.9) so rollback has a verified baseline.
+    let prior = pack_explicit_files(
+        "aifina-sdk-A2-0.0.9",
+        sample_profile("A2", DEFAULT_TARGET_TRIPLE),
+        vec![(
+            "examples/sales-order-valid.json".to_owned(),
+            KitComponent::Example,
+            "Apache-2.0".to_owned(),
+            "open_source_commit_and_archive_only".to_owned(),
+            br#"{"version":"prior"}"#.to_vec(),
+        )],
+        "axioma-release-signer",
+        "sig-prior",
+        vec![],
+    )?;
+    let prior_ptr = match stage_and_install(
+        &state_dir,
+        &prior.archive_bytes,
+        &prior.manifest_bytes,
+        &prior.signature_envelope,
+        &policy,
+    )? {
+        InstallOutcome::Installed(p) => p,
+        InstallOutcome::AlreadyInstalled(_) => return Err("expected fresh prior install".into()),
+    };
+    assert_eq!(read_install_ledger(&state_dir)?.install_count, 1);
+
+    // 2. Pack complete A2-0.1.0 candidate with paired docs/agent index.
+    let candidate = pack_a2_kit_from_repo(&root, "axioma-release-signer", "sig-a2", "1.99.1")?;
+    let orig_files = extract_and_verify_canonical_tar(&candidate.archive_bytes)?;
+
+    // 3. Reject mismatched docs index version (docs sdkRelease=A1 inside A2 kit) before switch.
+    let mut bad_docs_json: serde_json::Value = serde_json::from_slice(
+        orig_files
+            .get(DOCS_INDEX_PATH)
+            .ok_or("docs index missing")?,
+    )?;
+    bad_docs_json["sdkRelease"] = serde_json::json!("A1");
+    let bad_docs_bytes = serde_json::to_vec(&bad_docs_json)?;
+    let mut bad_items = Vec::new();
+    for (k, v) in &orig_files {
+        let data = if k == DOCS_INDEX_PATH {
+            bad_docs_bytes.clone()
+        } else {
+            v.clone()
+        };
+        bad_items.push((
+            k.clone(),
+            KitComponent::Contract,
+            "Apache-2.0".to_owned(),
+            "open_source_commit_and_archive_only".to_owned(),
+            data,
+        ));
+    }
+    let bad_index_kit = pack_explicit_files(
+        "aifina-sdk-A2-bad-index",
+        sample_profile("A2", DEFAULT_TARGET_TRIPLE),
+        bad_items,
+        "axioma-release-signer",
+        "sig-bad-index",
+        vec![],
+    )?;
+    let err_idx = stage_and_install(
+        &state_dir,
+        &bad_index_kit.archive_bytes,
+        &bad_index_kit.manifest_bytes,
+        &bad_index_kit.signature_envelope,
+        &policy,
+    )
+    .err()
+    .ok_or("expected index version mismatch rejection")?;
+    assert_eq!(err_idx.code, "aifina.kit.index_version_mismatch");
+    assert_eq!(err_idx.path, DOCS_INDEX_PATH);
+    assert_eq!(read_active_pointer(&state_dir)?, Some(prior_ptr.clone()));
+    assert_eq!(read_install_ledger(&state_dir)?.install_count, 1);
+
+    // 4. Abort during unpack -> prior version remains active, no staging dir selected.
+    let err_unpack = stage_and_install_with_hook(
+        &state_dir,
+        &candidate.archive_bytes,
+        &candidate.manifest_bytes,
+        &candidate.signature_envelope,
+        &policy,
+        InstallFaultHook::AbortDuringUnpack,
+    )
+    .err()
+    .ok_or("expected unpack interruption")?;
+    assert_eq!(err_unpack.code, "aifina.kit.unpack_interrupted");
+    assert_eq!(read_active_pointer(&state_dir)?, Some(prior_ptr.clone()));
+    assert_eq!(read_install_ledger(&state_dir)?.install_count, 1);
+
+    // 5. Abort immediately AFTER atomic switch (before response) -> active.json points to A2
+    // with BOTH kit and docs/agent index pinned; previous slot directory remains intact.
+    let err_post = stage_and_install_with_hook(
+        &state_dir,
+        &candidate.archive_bytes,
+        &candidate.manifest_bytes,
+        &candidate.signature_envelope,
+        &policy,
+        InstallFaultHook::AbortAfterSwitchBeforeResponse,
+    )
+    .err()
+    .ok_or("expected post-switch interruption")?;
+    assert_eq!(err_post.code, "aifina.kit.interrupted_after_switch");
+
+    let active_after_switch = read_active_pointer(&state_dir)?
+        .ok_or("expected active.json to point to A2 after atomic switch")?;
+    assert_eq!(active_after_switch.kit_version, "aifina-sdk-A2-0.1.0");
+    assert_eq!(active_after_switch.sdk_release.as_deref(), Some("A2"));
+    assert_eq!(
+        active_after_switch.docs_snapshot_id.as_deref(),
+        Some("aifina-a2-docs-index-v1-455fb1e0a33e")
+    );
+    assert!(active_after_switch.docs_index_sha256.is_some());
+    assert!(active_after_switch.agent_index_sha256.is_some());
+    assert_eq!(
+        active_after_switch.previous_version.as_deref(),
+        Some("aifina-sdk-A2-0.0.9")
+    );
+    assert_eq!(
+        active_after_switch.previous_slot.as_deref(),
+        Some(prior_ptr.active_slot.as_str())
+    );
+    assert_eq!(read_install_ledger(&state_dir)?.install_count, 2);
+
+    // Simulate crash between active.json rename and ledger update; retry must reconcile idempotently.
+    let ledger_path = state_dir.join("install-index.json");
+    let old_ledger = serde_json::json!({
+        "installCount": 1,
+        "entries": [format!("{}@{}", prior_ptr.kit_version, prior_ptr.payload_digest_sha256)]
+    });
+    fs::write(&ledger_path, serde_json::to_vec(&old_ledger)?)?;
+
+    let active_slot_marker = state_dir
+        .join("versions")
+        .join(&active_after_switch.active_slot)
+        .join("manifest.json");
+    let marker_meta_before = fs::metadata(&active_slot_marker)?.modified()?;
+
+    // 6. Retry reads active.json, does not overwrite slot directory, reconciles ledger once.
+    let retry_out = stage_and_install(
+        &state_dir,
+        &candidate.archive_bytes,
+        &candidate.manifest_bytes,
+        &candidate.signature_envelope,
+        &policy,
+    )?;
+    assert_eq!(
+        retry_out,
+        InstallOutcome::AlreadyInstalled(active_after_switch.clone())
+    );
+    assert_eq!(read_install_ledger(&state_dir)?.install_count, 2);
+    assert_eq!(
+        fs::metadata(&active_slot_marker)?.modified()?,
+        marker_meta_before
+    );
+
+    // Post-restart verification confirms active kit, paired docs/agent index, and intact previous dir.
+    let report = verify_active_installation(&state_dir)?;
+    assert!(report.index_version_matches_sdk);
+    assert_eq!(report.previous_slot_intact, Some(true));
+    assert!(report.staging_dirs_present.is_empty());
+
+    // 7. Tamper active docs index -> verify detects corruption -> automatic rollback restores prior.
+    let active_docs_path = state_dir
+        .join("versions")
+        .join(&active_after_switch.active_slot)
+        .join(DOCS_INDEX_PATH);
+    fs::write(&active_docs_path, b"{corrupted-index}")?;
+    let verify_err = verify_active_installation(&state_dir)
+        .err()
+        .ok_or("expected active docs index corruption detection")?;
+    assert_eq!(verify_err.code, "aifina.kit.installed_file_corrupt");
+    assert_eq!(verify_err.path, DOCS_INDEX_PATH);
+    assert_eq!(verify_err.owner, AIFINA_SDK_OWNER);
+
+    let rb = verify_or_rollback_to_previous(&state_dir)?;
+    match rb {
+        VerifyOrRollbackOutcome::RolledBack { failure, outcome } => {
+            assert!(failure.contains(DOCS_INDEX_PATH));
+            assert_eq!(outcome.restored.kit_version, "aifina-sdk-A2-0.0.9");
+            assert_eq!(outcome.rolled_back_from_version, "aifina-sdk-A2-0.1.0");
+            assert!(
+                state_dir
+                    .join("versions")
+                    .join(&outcome.retained_failed_slot)
+                    .is_dir()
+            );
+        }
+        VerifyOrRollbackOutcome::Verified(_) => {
+            return Err("expected rollback after corruption".into());
+        }
+    }
+    let post_rb_report = verify_active_installation(&state_dir)?;
+    assert_eq!(post_rb_report.pointer.kit_version, "aifina-sdk-A2-0.0.9");
+
+    let _ = fs::remove_dir_all(&state_dir);
+    Ok(())
+}
+
+#[test]
+fn g39e_offline_media_install_missing_index_and_recovery() -> Result<(), Box<dyn std::error::Error>>
+{
+    let media_dir = unique_temp_dir("g39e-media")?;
+    let bad_media_dir = unique_temp_dir("g39e-media-bad")?;
+    let state_dir = unique_temp_dir("g39e-offline-state")?;
+    let policy = default_policy("axioma-release-signer");
+    let root = repo_root();
+
+    let candidate = pack_a2_kit_from_repo(&root, "axioma-release-signer", "sig-offline", "1.99.1")?;
+    let sig_json = serde_json::to_vec(&candidate.signature_envelope)?;
+    fs::write(
+        media_dir.join("aifina-sdk-a2.tar"),
+        &candidate.archive_bytes,
+    )?;
+    fs::write(media_dir.join("manifest.json"), &candidate.manifest_bytes)?;
+    fs::write(media_dir.join("signature.json"), &sig_json)?;
+
+    // Build tampered media missing the documentation index file (Z333).
+    let orig_files = extract_and_verify_canonical_tar(&candidate.archive_bytes)?;
+    let missing_index_tar = create_canonical_tar(
+        &orig_files
+            .iter()
+            .filter(|(k, _)| k.as_str() != DOCS_INDEX_PATH)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect::<Vec<_>>(),
+    )?;
+    fs::write(bad_media_dir.join("aifina-sdk-a2.tar"), &missing_index_tar)?;
+    fs::write(
+        bad_media_dir.join("manifest.json"),
+        &candidate.manifest_bytes,
+    )?;
+    fs::write(bad_media_dir.join("signature.json"), &sig_json)?;
+
+    // 1. Missing index file on offline media -> local error with exact path and owner; nothing active.
+    let err_missing = install_from_media_dir(&bad_media_dir, &state_dir, &policy)
+        .err()
+        .ok_or("expected missing docs index rejection")?;
+    assert_eq!(err_missing.code, "aifina.kit.missing_archive_entry");
+    assert_eq!(err_missing.path, DOCS_INDEX_PATH);
+    assert_eq!(err_missing.owner, AIFINA_SDK_OWNER);
+    assert!(read_active_pointer(&state_dir)?.is_none());
+
+    // 2. Abort unpacking valid media -> incomplete staging never selected.
+    let err_abort = install_from_media_dir_with_hook(
+        &media_dir,
+        &state_dir,
+        &policy,
+        InstallFaultHook::AbortDuringUnpack,
+    )
+    .err()
+    .ok_or("expected unpack interruption")?;
+    assert_eq!(err_abort.code, "aifina.kit.unpack_interrupted");
+    assert!(read_active_pointer(&state_dir)?.is_none());
+
+    // 3. Retry with intact media -> atomic install of kit + docs/agent index (zero network).
+    let active = match install_from_media_dir(&media_dir, &state_dir, &policy)? {
+        InstallOutcome::Installed(p) => p,
+        InstallOutcome::AlreadyInstalled(_) => return Err("expected fresh offline install".into()),
+    };
+    let report = verify_active_installation(&state_dir)?;
+    assert!(report.index_version_matches_sdk);
+    assert_eq!(report.install_ledger_count, 1);
+
+    // Confirm search index, schema, source, and sample all readable from the same active version.
+    let slot_dir = state_dir.join("versions").join(&active.active_slot);
+    let docs_v: serde_json::Value =
+        serde_json::from_slice(&fs::read(slot_dir.join(DOCS_INDEX_PATH))?)?;
+    assert_eq!(docs_v["sdkRelease"], "A2");
+    assert!(
+        slot_dir
+            .join("contracts/sales-order-v1.contract.json")
+            .is_file()
+    );
+    assert!(
+        slot_dir
+            .join("crates/aifina-sdk-contracts/src/sales_order.rs")
+            .is_file()
+    );
+    assert!(slot_dir.join("examples/sales-order-valid.json").is_file());
+
+    // 4. Repeat install from intact media -> idempotent, count still 1.
+    let repeat = install_from_media_dir(&media_dir, &state_dir, &policy)?;
+    assert_eq!(repeat, InstallOutcome::AlreadyInstalled(active));
+    assert_eq!(read_install_ledger(&state_dir)?.install_count, 1);
+
+    let _ = fs::remove_dir_all(&media_dir);
+    let _ = fs::remove_dir_all(&bad_media_dir);
+    let _ = fs::remove_dir_all(&state_dir);
     Ok(())
 }

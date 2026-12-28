@@ -19,8 +19,12 @@ pub use downloader::{
     DownloadOutcome, DownloadState, ResumableDownloadRequest, download_and_install,
 };
 pub use installer::{
-    ActiveKitPointer, InstallOutcome, InstallerPolicy, verify_archive_against_manifest,
-    verify_directory_against_manifest,
+    AGENT_INDEX_PATH, ActiveKitPointer, ActiveVerificationReport, DOCS_INDEX_PATH,
+    InstallFaultHook, InstallOutcome, InstallerPolicy, RollbackOutcome, VerifyOrRollbackOutcome,
+    install_from_media_dir, install_from_media_dir_with_hook, rollback_to_previous,
+    stage_and_install, stage_and_install_with_hook, verify_active_installation,
+    verify_archive_against_manifest, verify_directory_against_manifest,
+    verify_or_rollback_to_previous,
 };
 pub use manifest::{
     A2_KIT_RELEASE, AIFINA_SDK_OWNER, DEFAULT_TARGET_TRIPLE, ExternalSignatureEnvelope,
