@@ -218,3 +218,108 @@ pub fn assert_ui_slot_security(
     }
     Ok(())
 }
+
+/// Asserts the host's merged 1C metadata bundle validates cleanly with a 64-hex JCS SHA-256 digest.
+pub fn assert_metadata_valid(host: &TestHost) -> Result<String, ProblemDetails> {
+    let snap = host.host().metadata_snapshot();
+    let digest = snap.bundle.validate()?;
+    if digest.len() != 64 {
+        return Err(ProblemDetails::from_code(
+            "aifina.sdk.metadata_invalid",
+            "expected 64-char JCS SHA-256 metadata digest",
+        ));
+    }
+    Ok(digest)
+}
+
+/// Asserts the general ledger trial balance nets strictly to zero across every currency.
+pub fn assert_ledger_balanced(
+    host: &TestHost,
+    ctx: &TenantCtx,
+    from_date: erp_sdk_core::BusinessDate,
+    to_date: erp_sdk_core::BusinessDate,
+) -> Result<(), ProblemDetails> {
+    use aifina_sdk_domain::LedgerPostingPort;
+    use std::collections::BTreeMap;
+
+    let rows =
+        erp_sdk_runtime::block_on_sync(host.ledger.get_trial_balance(ctx, from_date, to_date))?;
+    let mut totals: BTreeMap<erp_sdk_core::CurrencyCode, i128> = BTreeMap::new();
+    for row in rows {
+        let entry = totals.entry(row.currency).or_insert(0);
+        *entry = entry
+            .checked_add(i128::from(row.net_balance.minor))
+            .ok_or_else(|| {
+                ProblemDetails::from_code("aifina.money.overflow", "trial balance overflow")
+            })?;
+    }
+    for (cur, net) in totals {
+        if net != 0 {
+            return Err(ProblemDetails::from_code(
+                "aifina.ledger.unbalanced",
+                format!("trial balance for {cur} does not net to zero: {net}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Asserts an account's net balance (`debits - credits`) equals `expected`.
+pub fn assert_account_balance(
+    host: &TestHost,
+    ctx: &TenantCtx,
+    account_code: &str,
+    as_of: erp_sdk_core::BusinessDate,
+    expected: erp_sdk_core::Money,
+) -> Result<(), ProblemDetails> {
+    use aifina_sdk_domain::LedgerPostingPort;
+
+    let actual = erp_sdk_runtime::block_on_sync(host.ledger.get_account_balance(
+        ctx,
+        account_code,
+        expected.currency,
+        as_of,
+    ))?;
+    if actual != expected {
+        return Err(ProblemDetails::from_code(
+            "aifina.ledger.balance_mismatch",
+            format!("account `{account_code}` expected {expected:?}, got {actual:?}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Asserts an accumulation register quantity balance equals `expected_qty`.
+pub fn assert_register_balance(
+    host: &TestHost,
+    ctx: &TenantCtx,
+    register_key: &str,
+    resource_key: &str,
+    dimension_filter: std::collections::BTreeMap<String, String>,
+    as_of: erp_sdk_core::BusinessDate,
+    expected_qty: erp_sdk_core::QtyMicro,
+) -> Result<(), ProblemDetails> {
+    use aifina_sdk_domain::{AccumulationBalanceQuery, AccumulationRegisterPort};
+
+    let rows = erp_sdk_runtime::block_on_sync(host.accumulation_registers.query_balances(
+        ctx,
+        AccumulationBalanceQuery {
+            register_key: register_key.to_owned(),
+            as_of,
+            dimension_filter,
+        },
+    ))?;
+    let actual = rows
+        .first()
+        .and_then(|r| r.qty_balances.get(resource_key).copied())
+        .unwrap_or(erp_sdk_core::QtyMicro(0));
+    if actual != expected_qty {
+        return Err(ProblemDetails::from_code(
+            "aifina.register.balance_mismatch",
+            format!(
+                "register `{register_key}.{resource_key}` expected {expected_qty:?}, got {actual:?}"
+            ),
+        ));
+    }
+    Ok(())
+}

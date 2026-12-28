@@ -9,11 +9,17 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-aifina-sdk-contracts = { path = "../contracts" }
+aifina-sdk-contracts = { workspace = true }
+aifina-sdk-metadata = { workspace = true }
+aifina-sdk-domain = { workspace = true }
+aifina-sdk-forms = { workspace = true }
+aifina-sdk-workflow = { workspace = true }
 erp-sdk-authz = { workspace = true }
 erp-sdk-core = { workspace = true }
+erp-sdk-metadata = { workspace = true }
 erp-sdk-ports = { workspace = true }
 erp-sdk-runtime = { workspace = true }
+erp-sdk-workflow = { workspace = true }
 semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -21,7 +27,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-aifina-sdk-testing = { path = "../testing" }
+aifina-sdk-testing = { workspace = true }
 
 [lints]
 workspace = true

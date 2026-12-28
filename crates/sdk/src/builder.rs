@@ -1,8 +1,16 @@
 //! Single-entry fluent module builder (`AifinaModuleBuilder`) producing a validated [`BuiltAifinaModule`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use aifina_sdk_forms::BuiltForm;
+use aifina_sdk_metadata::{
+    AccumulationRegisterSpec, CalculationRegisterSpec, CatalogSpec, DocumentSpec, InfoRegisterSpec,
+    MetadataBundle, ModuleLinkSpec, PrintTemplateSpec, ReportSpec,
+};
+use aifina_sdk_workflow::{
+    ApprovalGraph, DocumentPostingHook, PeriodCloseHook, ScheduledJobHandler,
+};
 use erp_sdk_core::{
     AccessRequirement, FeatureFlagSpec, MenuGroupDescriptor, ModuleDependency, ModuleId,
     ModuleManifest, ModuleSettingSpec, NavigationItemDescriptor, NotificationTemplateDescriptor,
@@ -22,6 +30,28 @@ use crate::taxonomy::{AifinaEntitlementSlot, AifinaNavGroup, AifinaSlot};
 type LifecycleHook =
     Arc<dyn Fn(&ModuleLifecycleCtx) -> BoxFuture<'_, Result<(), ProblemDetails>> + Send + Sync>;
 
+/// 1C-grade metadata, forms, reports, print templates, approvals, posting hooks, and jobs
+/// bundled with a [`BuiltAifinaModule`].
+#[derive(Clone, Default)]
+pub struct AifinaModuleArtifacts {
+    /// Declarative catalogs, documents, registers, and module links.
+    pub metadata: MetadataBundle,
+    /// Validated Managed Forms 2.0 schemas contributed by this module.
+    pub forms: Vec<BuiltForm>,
+    /// Declarative print form templates.
+    pub print_templates: Vec<PrintTemplateSpec>,
+    /// Declarative SKD-style reports.
+    pub reports: Vec<ReportSpec>,
+    /// Acyclic approval graphs keyed by document kind.
+    pub approval_routes: BTreeMap<String, ApprovalGraph>,
+    /// Document posting hooks participating in `DocumentLifecycleEngine`.
+    pub posting_hooks: Vec<Arc<dyn DocumentPostingHook>>,
+    /// Scheduled or manual background job handlers.
+    pub scheduled_jobs: Vec<Arc<dyn ScheduledJobHandler>>,
+    /// Accounting period-close validation and seal hooks.
+    pub period_close_hooks: Vec<Arc<dyn PeriodCloseHook>>,
+}
+
 /// Immutable, validated module built by [`AifinaModuleBuilder`].
 pub struct BuiltAifinaModule {
     manifest: ModuleManifest,
@@ -39,10 +69,19 @@ pub struct BuiltAifinaModule {
     notification_templates: Vec<NotificationTemplateDescriptor>,
     slot_declarations: Vec<UiSlotDeclaration>,
     slot_contributions: Vec<UiSlotContribution>,
+    artifacts: AifinaModuleArtifacts,
     on_boot: Option<LifecycleHook>,
     on_ready: Option<LifecycleHook>,
     on_shutdown: Option<LifecycleHook>,
     on_uninstall: Option<LifecycleHook>,
+}
+
+impl BuiltAifinaModule {
+    /// Returns the 1C-grade metadata, forms, reports, workflows, and hooks declared by this module.
+    #[must_use]
+    pub const fn artifacts(&self) -> &AifinaModuleArtifacts {
+        &self.artifacts
+    }
 }
 
 impl ErpModule for BuiltAifinaModule {
@@ -189,6 +228,7 @@ pub struct AifinaModuleBuilder {
     notification_templates: Vec<(String, Vec<String>, String, String, AccessRequirement)>,
     slot_declarations: Vec<UiSlotDeclaration>,
     slot_contributions: Vec<(String, String, i32, String, Value, AccessRequirement)>,
+    artifacts: AifinaModuleArtifacts,
     on_boot: Option<LifecycleHook>,
     on_ready: Option<LifecycleHook>,
     on_shutdown: Option<LifecycleHook>,
@@ -226,6 +266,7 @@ impl AifinaModuleBuilder {
             notification_templates: Vec::new(),
             slot_declarations: Vec::new(),
             slot_contributions: Vec::new(),
+            artifacts: AifinaModuleArtifacts::default(),
             on_boot: None,
             on_ready: None,
             on_shutdown: None,
@@ -523,6 +564,121 @@ impl AifinaModuleBuilder {
         self
     }
 
+    /// Mounts a strongly-typed [`BuiltForm`] fragment into an [`AifinaSlot`].
+    pub fn ui_slot_fragment(
+        mut self,
+        id: impl Into<String>,
+        slot: AifinaSlot,
+        priority: i32,
+        title: impl Into<String>,
+        fragment: &BuiltForm,
+        access: AccessRequirement,
+    ) -> Result<Self, ProblemDetails> {
+        let payload = fragment.as_slot_payload()?;
+        self.slot_contributions.push((
+            id.into(),
+            slot.as_str().to_owned(),
+            priority,
+            title.into(),
+            payload,
+            access,
+        ));
+        Ok(self)
+    }
+
+    /// Declares a 1C-style master-data catalog specification.
+    #[must_use]
+    pub fn catalog(mut self, spec: CatalogSpec) -> Self {
+        self.artifacts.metadata.catalogs.push(spec);
+        self
+    }
+
+    /// Declares a transactional business document specification.
+    #[must_use]
+    pub fn document(mut self, spec: DocumentSpec) -> Self {
+        self.artifacts.metadata.documents.push(spec);
+        self
+    }
+
+    /// Declares an accumulation register specification.
+    #[must_use]
+    pub fn accumulation_register(mut self, spec: AccumulationRegisterSpec) -> Self {
+        self.artifacts.metadata.accumulation_registers.push(spec);
+        self
+    }
+
+    /// Declares an information register specification.
+    #[must_use]
+    pub fn info_register(mut self, spec: InfoRegisterSpec) -> Self {
+        self.artifacts.metadata.info_registers.push(spec);
+        self
+    }
+
+    /// Declares a period-based calculation register specification.
+    #[must_use]
+    pub fn calculation_register(mut self, spec: CalculationRegisterSpec) -> Self {
+        self.artifacts.metadata.calculation_registers.push(spec);
+        self
+    }
+
+    /// Declares an additive cross-entity module link specification.
+    #[must_use]
+    pub fn module_link(mut self, spec: ModuleLinkSpec) -> Self {
+        self.artifacts.metadata.module_links.push(spec);
+        self
+    }
+
+    /// Registers a validated Managed Forms 2.0 screen schema.
+    #[must_use]
+    pub fn form(mut self, form: BuiltForm) -> Self {
+        self.artifacts.forms.push(form);
+        self
+    }
+
+    /// Registers a declarative printable form template specification.
+    #[must_use]
+    pub fn print_template(mut self, spec: PrintTemplateSpec) -> Self {
+        self.artifacts.print_templates.push(spec);
+        self
+    }
+
+    /// Registers a declarative SKD-style report specification.
+    #[must_use]
+    pub fn report(mut self, spec: ReportSpec) -> Self {
+        self.artifacts.reports.push(spec);
+        self
+    }
+
+    /// Attaches an acyclic [`ApprovalGraph`] for `doc_kind`.
+    #[must_use]
+    pub fn approval_route(mut self, doc_kind: impl Into<String>, graph: ApprovalGraph) -> Self {
+        self.artifacts
+            .approval_routes
+            .insert(doc_kind.into(), graph);
+        self
+    }
+
+    /// Registers a document posting hook participating in `DocumentLifecycleEngine`.
+    #[must_use]
+    pub fn posting_hook(mut self, hook: Arc<dyn DocumentPostingHook>) -> Self {
+        self.artifacts.posting_hooks.push(hook);
+        self
+    }
+
+    /// Registers a scheduled or manual background job handler.
+    #[must_use]
+    pub fn scheduled_job(mut self, handler: Arc<dyn ScheduledJobHandler>) -> Self {
+        self.artifacts.scheduled_jobs.push(handler);
+        self
+    }
+
+    /// Registers an accounting period-close validation/seal hook.
+    #[must_use]
+    pub fn period_close_hook(mut self, hook: Arc<dyn PeriodCloseHook>) -> Self {
+        self.artifacts.period_close_hooks.push(hook);
+        self
+    }
+
     /// Installs a `boot` lifecycle callback.
     #[must_use]
     pub fn on_boot<F>(mut self, hook: F) -> Self
@@ -710,6 +866,8 @@ impl AifinaModuleBuilder {
             })
             .collect();
 
+        let _metadata_digest = self.artifacts.metadata.validate()?;
+
         Ok(BuiltAifinaModule {
             manifest,
             abilities,
@@ -726,6 +884,7 @@ impl AifinaModuleBuilder {
             notification_templates,
             slot_declarations: self.slot_declarations,
             slot_contributions,
+            artifacts: self.artifacts,
             on_boot: self.on_boot,
             on_ready: self.on_ready,
             on_shutdown: self.on_shutdown,

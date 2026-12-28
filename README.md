@@ -14,8 +14,12 @@ Autonomous contract and DTO kit for AiFina (`publish = false`, source commit and
 
 See [docs/sdk-pyramid.md](docs/sdk-pyramid.md) for the full Layer 2 developer guide.
 
-- `crates/sdk/` — developer-facing `aifina-sdk` (`AifinaModuleBuilder`, `AifinaHost`, canonical slots/nav/personas/entitlements, typed domain & bridge facades, DI `ExtensionPoint<T>`).
-- `crates/testing/` — `aifina-sdk-testing` (`TestHost`, `TestActorBuilder`, spy event subscriber, manifest/event/authz/idempotency/slot conformance assertions).
+- `crates/metadata/` — `aifina-sdk-metadata` (fluent builders for catalogs, documents, registers, tabular parts, module links, and `MetadataRegistry`).
+- `crates/domain/` — `aifina-sdk-domain` (typed IDs + 15 tenant-scoped domain ports for orgs, parties, stock, CoA, rates, custom catalogs, documents, GL, accumulation/info registers, tax, treasury, assets, reports, and print forms).
+- `crates/forms/` — `aifina-sdk-forms` (typed Managed Forms 2.0 `axioma.ui/v2`, report, and print template builders).
+- `crates/workflow/` — `aifina-sdk-workflow` (`DocumentLifecycleEngine`, posting hooks, approval DAGs, capability guards, scheduled jobs, and period-close hooks).
+- `crates/sdk/` — developer-facing `aifina-sdk` facade (`AifinaModuleBuilder`, `AifinaHost`, `prelude`, canonical slots/nav/personas/entitlements, typed domain & bridge facades, DI `ExtensionPoint<T>`).
+- `crates/testing/` — `aifina-sdk-testing` (full in-memory 1C sandbox, `TestHost`, `seed_standard_erp_world`, conformance assertions, and `procurement_1c_solution_test`).
 - `crates/contracts/` — pure DTO & descriptor crate re-exporting `erp-sdk-core` types.
 - `crates/kit/` — reproducible kit packager, staged installer, and rollback CLI.
 - `clients/` — contract-matched HTTP clients (`aifina-sdk-client`).

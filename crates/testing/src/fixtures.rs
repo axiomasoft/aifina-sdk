@@ -196,3 +196,122 @@ impl TestActorBuilder {
         (self.build_ctx(), self.build_snapshot())
     }
 }
+
+/// Seeds a ready-to-use 1C/ERP world into `host`:
+/// - Organization `"Northwind Trading"` (`RUB`) + direction `"wholesale"`
+/// - Counterparty `"Apex Supply LLC"` + contract `"CTR-2026-01"`
+/// - Warehouse `"WH-MAIN"` + item `"SKU-LAPTOP"`
+/// - Chart of accounts (`41.01`, `19.03`, `60.01`, `51.01`)
+/// - Budget limit `OPEX-PROC` for `2026-05`
+pub fn seed_standard_erp_world(host: &crate::harness::TestHost, ctx: &TenantCtx) {
+    use aifina_sdk_domain::ids::{AccountId, ContractId, ItemSkuId, WarehouseId};
+    use aifina_sdk_domain::{
+        AccountKind, AccountRecord, BudgetLimitSnapshot, ContractRecord, DirectionRecord,
+        OrgRecord, PartyKind, PartyRecord, StockItemRecord, WarehouseRecord,
+    };
+    use erp_sdk_core::{BusinessDate, CurrencyCode, Money, PartyId};
+
+    let oid = ctx.org_id.as_str();
+    let tid = ctx.tenant_id.as_str();
+    host.orgs.seed_org(
+        tid,
+        OrgRecord {
+            org_id: ctx.org_id.clone(),
+            name: "Northwind Trading".to_owned(),
+            base_currency: CurrencyCode::RUB,
+            parent_org_id: None,
+            active: true,
+        },
+    );
+    host.orgs.seed_direction(
+        oid,
+        DirectionRecord {
+            direction_id: "wholesale".to_owned(),
+            title: "Wholesale".to_owned(),
+            active: true,
+        },
+    );
+    let party_id = PartyId::from_parts(1_700_000_000_000, 0, 10);
+    host.parties.seed_party(
+        oid,
+        PartyRecord {
+            party_id: party_id.clone(),
+            kind: PartyKind::Organization,
+            name: "Apex Supply LLC".to_owned(),
+            tax_code: Some("7701234567".to_owned()),
+            default_currency: CurrencyCode::RUB,
+            active: true,
+        },
+    );
+    host.parties.seed_contract(
+        oid,
+        ContractRecord {
+            contract_id: ContractId::from_parts(1_700_000_000_000, 0, 10),
+            party_id,
+            number: "CTR-2026-01".to_owned(),
+            title: "Master Supply Agreement".to_owned(),
+            currency: CurrencyCode::RUB,
+            valid_from: match BusinessDate::new(2026, 1, 1) {
+                Ok(d) => d,
+                Err(_) => return,
+            },
+            credit_limit: Money::new(50_000_000, CurrencyCode::RUB).ok(),
+            version: 1,
+        },
+    );
+    host.stock.seed_warehouse(
+        oid,
+        WarehouseRecord {
+            warehouse_id: WarehouseId::from_parts(1_700_000_000_000, 0, 1),
+            code: "WH-MAIN".to_owned(),
+            title: "Central Warehouse".to_owned(),
+            active: true,
+        },
+    );
+    host.stock.seed_item(
+        oid,
+        StockItemRecord {
+            item_id: ItemSkuId::from_parts(1_700_000_000_000, 0, 100),
+            sku: "SKU-LAPTOP".to_owned(),
+            title: "Workstation Pro 16".to_owned(),
+            uom: "pcs".to_owned(),
+            is_stocked: true,
+            default_account_code: "41.01".to_owned(),
+        },
+    );
+    for (suffix, code, title, kind) in [
+        (41_u64, "41.01", "Merchandise Inventory", AccountKind::Asset),
+        (19_u64, "19.03", "Input VAT", AccountKind::Asset),
+        (60_u64, "60.01", "Suppliers Payable", AccountKind::Liability),
+        (
+            51_u64,
+            "51.01",
+            "Settlement Bank Account",
+            AccountKind::Asset,
+        ),
+    ] {
+        host.accounts.seed_account(
+            oid,
+            AccountRecord {
+                account_id: AccountId::from_parts(1_700_000_000_000, 0, suffix),
+                code: code.to_owned(),
+                title: title.to_owned(),
+                kind,
+                dimension_keys: vec!["party_id".to_owned()],
+                postable: true,
+            },
+        );
+    }
+    if let Ok(limit) = Money::new(10_000_000, CurrencyCode::RUB) {
+        host.treasury.seed_limit(
+            oid,
+            BudgetLimitSnapshot {
+                budget_code: "OPEX-PROC".to_owned(),
+                period: "2026-05".to_owned(),
+                limit_amount: limit,
+                consumed_amount: Money::zero(CurrencyCode::RUB),
+                remaining_amount: limit,
+            },
+        );
+    }
+}

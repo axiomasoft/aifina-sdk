@@ -1,7 +1,21 @@
-//! High-level AiFina host wrapper configuring built-in slots, nav groups, middlewares, and facades.
+//! High-level AiFina host wrapper configuring built-in slots, nav groups, middlewares,
+//! 1C metadata/workflow registries, and typed DI facades for all domain & bridge ports.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
+use aifina_sdk_domain::{
+    AccountPlanPort, AccumulationRegisterPort, AssetDirectoryPort, CurrencyRatePort,
+    CustomCatalogPort, DocumentStorePort, InfoRegisterPort, LedgerPostingPort, OrgDirectoryPort,
+    PartyDirectoryPort, PrintFormPort, ReportQueryPort, StockCatalogPort, TaxCalculationPort,
+    TreasuryPort,
+};
+use aifina_sdk_forms::BuiltForm;
+use aifina_sdk_metadata::{MetadataBundle, MetadataRegistry, PrintTemplateSpec, ReportSpec};
+use aifina_sdk_workflow::{
+    ApprovalGraph, DocumentLifecycleEngine, DocumentPostingHook, PeriodCloseHook,
+    ScheduledJobHandler, ScheduledJobSpec,
+};
 use erp_sdk_authz::{ModularAbilityRegistry, PolicySnapshotProvider};
 use erp_sdk_core::{ModuleId, ModuleLifecycleState, ProblemDetails};
 use erp_sdk_ports::{
@@ -16,7 +30,9 @@ use erp_sdk_runtime::{
     TracingCommandMiddleware, UiExtensionRegistry,
 };
 use semver::Version;
+use serde::{Deserialize, Serialize};
 
+use crate::builder::{AifinaModuleArtifacts, BuiltAifinaModule};
 use crate::contracts::{
     AifinaBillingFacade, AifinaFederationFacade, AifinaNotificationFacade, AifinaQuotaFacade,
     AifinaStorageFacade, AifinaWebhookFacade,
@@ -24,9 +40,58 @@ use crate::contracts::{
 use crate::di::AifinaRuntimeConfig;
 use crate::taxonomy::{AifinaNavGroup, AifinaSlot};
 
-/// Managed AiFina extension host wrapping [`ModuleHost`] with AiFina conventions.
+/// Serializable snapshot of all 1C-grade metadata, forms, reports, templates, jobs, and approvals.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AifinaMetadataSnapshot {
+    /// Deterministic RFC 8785 JCS SHA-256 digest of the merged metadata bundle.
+    pub digest_sha256: String,
+    /// Merged catalogs, documents, registers, and module links.
+    pub bundle: MetadataBundle,
+    /// Validated Managed Forms 2.0 definitions.
+    pub forms: Vec<BuiltForm>,
+    /// Declarative print form templates.
+    pub print_templates: Vec<PrintTemplateSpec>,
+    /// Declarative analytical reports.
+    pub reports: Vec<ReportSpec>,
+    /// Registered scheduled/manual background job specs.
+    pub scheduled_jobs: Vec<ScheduledJobSpec>,
+    /// Registered approval route graphs keyed by document kind.
+    pub approval_routes: BTreeMap<String, ApprovalGraph>,
+}
+
+struct HostExtensionsState {
+    metadata: MetadataRegistry,
+    digest_sha256: String,
+    forms: Vec<BuiltForm>,
+    print_templates: Vec<PrintTemplateSpec>,
+    reports: Vec<ReportSpec>,
+    approval_routes: BTreeMap<String, ApprovalGraph>,
+    posting_hooks: Vec<Arc<dyn DocumentPostingHook>>,
+    scheduled_jobs: Vec<Arc<dyn ScheduledJobHandler>>,
+    period_close_hooks: Vec<Arc<dyn PeriodCloseHook>>,
+}
+
+impl Default for HostExtensionsState {
+    fn default() -> Self {
+        Self {
+            metadata: MetadataRegistry::new(),
+            digest_sha256: String::new(),
+            forms: Vec::new(),
+            print_templates: Vec::new(),
+            reports: Vec::new(),
+            approval_routes: BTreeMap::new(),
+            posting_hooks: Vec::new(),
+            scheduled_jobs: Vec::new(),
+            period_close_hooks: Vec::new(),
+        }
+    }
+}
+
+/// Managed AiFina extension host wrapping [`ModuleHost`] with AiFina 1C-grade conventions.
 pub struct AifinaHost {
     inner: ModuleHost,
+    extensions: RwLock<HostExtensionsState>,
 }
 
 /// Fluent builder constructing an [`AifinaHost`].
@@ -41,6 +106,7 @@ pub struct AifinaHostBuilder {
     fallback_command_bus: Option<Arc<dyn CommandBus>>,
     fallback_query_bus: Option<Arc<dyn SemanticQuery>>,
     modules: Vec<Arc<dyn ErpModule>>,
+    aifina_modules: Vec<Arc<BuiltAifinaModule>>,
     enable_default_middleware: bool,
     query_max_limit: u32,
 }
@@ -66,6 +132,7 @@ impl AifinaHostBuilder {
             fallback_command_bus: None,
             fallback_query_bus: None,
             modules: Vec::new(),
+            aifina_modules: Vec::new(),
             enable_default_middleware: true,
             query_max_limit: erp_sdk_core::MAX_PAGE_LIMIT,
         }
@@ -141,10 +208,17 @@ impl AifinaHostBuilder {
         self
     }
 
-    /// Adds a module to be validated, topologically sorted, and registered.
+    /// Adds a generic [`ErpModule`] to be validated, topologically sorted, and registered.
     #[must_use]
     pub fn with_module(mut self, module: Arc<dyn ErpModule>) -> Self {
         self.modules.push(module);
+        self
+    }
+
+    /// Adds a full [`BuiltAifinaModule`] registering both runtime handlers and 1C artifacts.
+    #[must_use]
+    pub fn with_aifina_module(mut self, module: Arc<BuiltAifinaModule>) -> Self {
+        self.aifina_modules.push(module);
         self
     }
 
@@ -203,11 +277,27 @@ impl AifinaHostBuilder {
             )));
         }
 
-        if !self.modules.is_empty() {
-            inner.register_batch(self.modules)?;
+        let mut all_modules = self.modules;
+        let pending_artifacts: Vec<AifinaModuleArtifacts> = self
+            .aifina_modules
+            .iter()
+            .map(|m| m.artifacts().clone())
+            .collect();
+        for m in self.aifina_modules {
+            all_modules.push(m as Arc<dyn ErpModule>);
+        }
+        if !all_modules.is_empty() {
+            inner.register_batch(all_modules)?;
         }
 
-        Ok(AifinaHost { inner })
+        let host = AifinaHost {
+            inner,
+            extensions: RwLock::new(HostExtensionsState::default()),
+        };
+        for artifacts in pending_artifacts {
+            host.ingest_artifacts(artifacts)?;
+        }
+        Ok(host)
     }
 }
 
@@ -218,12 +308,46 @@ impl AifinaHost {
         AifinaHostBuilder::new()
     }
 
-    /// Registers one additional module dynamically.
+    fn ingest_artifacts(&self, artifacts: AifinaModuleArtifacts) -> Result<(), ProblemDetails> {
+        let mut ext = self.extensions.write().map_err(|_| {
+            ProblemDetails::from_code("aifina.infra.lock_poisoned", "extensions lock poisoned")
+                .with_status(500)
+        })?;
+        let digest = ext.metadata.merge_and_validate(artifacts.metadata)?;
+        ext.digest_sha256 = digest;
+        ext.forms.extend(artifacts.forms);
+        ext.print_templates.extend(artifacts.print_templates);
+        ext.reports.extend(artifacts.reports);
+        ext.approval_routes.extend(artifacts.approval_routes);
+        ext.posting_hooks.extend(artifacts.posting_hooks);
+        ext.posting_hooks
+            .sort_by(|a, b| (a.priority(), a.hook_id()).cmp(&(b.priority(), b.hook_id())));
+        ext.scheduled_jobs.extend(artifacts.scheduled_jobs);
+        ext.period_close_hooks.extend(artifacts.period_close_hooks);
+        ext.period_close_hooks
+            .sort_by(|a, b| (a.priority(), a.hook_id()).cmp(&(b.priority(), b.hook_id())));
+        Ok(())
+    }
+
+    /// Registers one generic [`ErpModule`] dynamically.
     pub fn register_module(
         &self,
         module: Arc<dyn ErpModule>,
     ) -> Result<Vec<ModuleId>, ProblemDetails> {
         self.inner.register_batch(vec![module])
+    }
+
+    /// Registers a full [`BuiltAifinaModule`] dynamically (runtime handlers + 1C artifacts).
+    pub fn register_aifina_module(
+        &self,
+        module: Arc<BuiltAifinaModule>,
+    ) -> Result<Vec<ModuleId>, ProblemDetails> {
+        let artifacts = module.artifacts().clone();
+        let ids = self
+            .inner
+            .register_batch(vec![module as Arc<dyn ErpModule>])?;
+        self.ingest_artifacts(artifacts)?;
+        Ok(ids)
     }
 
     /// Registers a batch of modules atomically in topological order.
@@ -252,6 +376,89 @@ impl AifinaHost {
     /// Uninstalls a stopped module when no active dependents remain.
     pub async fn uninstall(&self, module_id: &ModuleId) -> Result<(), ProblemDetails> {
         self.inner.uninstall(module_id).await
+    }
+
+    /// Returns a serializable snapshot of all registered 1C metadata, forms, reports, templates,
+    /// scheduled jobs, and approval routes.
+    #[must_use]
+    pub fn metadata_snapshot(&self) -> AifinaMetadataSnapshot {
+        self.extensions
+            .read()
+            .map(|ext| AifinaMetadataSnapshot {
+                digest_sha256: ext.digest_sha256.clone(),
+                bundle: ext.metadata.bundle().clone(),
+                forms: ext.forms.clone(),
+                print_templates: ext.print_templates.clone(),
+                reports: ext.reports.clone(),
+                scheduled_jobs: ext
+                    .scheduled_jobs
+                    .iter()
+                    .map(|j| j.spec().clone())
+                    .collect(),
+                approval_routes: ext.approval_routes.clone(),
+            })
+            .unwrap_or_default()
+    }
+
+    /// Returns registered document posting hooks matching `doc_kind` in deterministic priority order.
+    #[must_use]
+    pub fn posting_hooks_for(&self, doc_kind: &str) -> Vec<Arc<dyn DocumentPostingHook>> {
+        self.extensions
+            .read()
+            .map(|ext| {
+                ext.posting_hooks
+                    .iter()
+                    .filter(|h| h.doc_kinds().iter().any(|k| k == doc_kind))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Looks up the registered acyclic [`ApprovalGraph`] for `doc_kind`.
+    #[must_use]
+    pub fn approval_route(&self, doc_kind: &str) -> Option<ApprovalGraph> {
+        self.extensions
+            .read()
+            .ok()
+            .and_then(|ext| ext.approval_routes.get(doc_kind).cloned())
+    }
+
+    /// Returns all registered scheduled background job handlers.
+    #[must_use]
+    pub fn scheduled_jobs(&self) -> Vec<Arc<dyn ScheduledJobHandler>> {
+        self.extensions
+            .read()
+            .map(|ext| ext.scheduled_jobs.clone())
+            .unwrap_or_default()
+    }
+
+    /// Returns all registered accounting period-close hooks in priority order.
+    #[must_use]
+    pub fn period_close_hooks(&self) -> Vec<Arc<dyn PeriodCloseHook>> {
+        self.extensions
+            .read()
+            .map(|ext| ext.period_close_hooks.clone())
+            .unwrap_or_default()
+    }
+
+    /// Constructs a [`DocumentLifecycleEngine`] wired to the host's DI domain ports and all
+    /// registered posting hooks.
+    pub fn lifecycle_engine(&self) -> Result<DocumentLifecycleEngine, ProblemDetails> {
+        let di = self.inner.services();
+        let engine = DocumentLifecycleEngine::new(
+            di.resolve_required::<dyn DocumentStorePort>("domain.documents")?,
+            di.resolve_required::<dyn LedgerPostingPort>("domain.ledger")?,
+            di.resolve_required::<dyn AccumulationRegisterPort>("domain.accumulation_registers")?,
+            di.resolve_required::<dyn InfoRegisterPort>("domain.info_registers")?,
+            self.inner.event_bus(),
+        );
+        if let Ok(ext) = self.extensions.read() {
+            for hook in &ext.posting_hooks {
+                engine.register_hook(Arc::clone(hook))?;
+            }
+        }
+        Ok(engine)
     }
 
     /// Returns the underlying modular command bus.
@@ -301,6 +508,10 @@ impl AifinaHost {
     pub fn health_report(&self) -> Vec<ModuleHealthEntry> {
         self.inner.health_report()
     }
+
+    // -------------------------------------------------------------------------
+    // Typed Bridge Facade Accessors
+    // -------------------------------------------------------------------------
 
     /// Resolves the typed billing facade from the DI container, if registered.
     #[must_use]
@@ -354,5 +565,101 @@ impl AifinaHost {
             .services()
             .resolve::<dyn FederationBridgePort>()
             .map(AifinaFederationFacade::new)
+    }
+
+    // -------------------------------------------------------------------------
+    // Typed 1C Domain Port Accessors
+    // -------------------------------------------------------------------------
+
+    /// Resolves the organization directory port.
+    #[must_use]
+    pub fn orgs(&self) -> Option<Arc<dyn OrgDirectoryPort>> {
+        self.inner.services().resolve::<dyn OrgDirectoryPort>()
+    }
+
+    /// Resolves the counterparty & contracts directory port.
+    #[must_use]
+    pub fn parties(&self) -> Option<Arc<dyn PartyDirectoryPort>> {
+        self.inner.services().resolve::<dyn PartyDirectoryPort>()
+    }
+
+    /// Resolves the inventory items & warehouses catalog port.
+    #[must_use]
+    pub fn stock(&self) -> Option<Arc<dyn StockCatalogPort>> {
+        self.inner.services().resolve::<dyn StockCatalogPort>()
+    }
+
+    /// Resolves the chart of accounts port.
+    #[must_use]
+    pub fn accounts(&self) -> Option<Arc<dyn AccountPlanPort>> {
+        self.inner.services().resolve::<dyn AccountPlanPort>()
+    }
+
+    /// Resolves the effective-dated currency exchange rate port.
+    #[must_use]
+    pub fn currency_rates(&self) -> Option<Arc<dyn CurrencyRatePort>> {
+        self.inner.services().resolve::<dyn CurrencyRatePort>()
+    }
+
+    /// Resolves the custom catalog read/write port.
+    #[must_use]
+    pub fn custom_catalogs(&self) -> Option<Arc<dyn CustomCatalogPort>> {
+        self.inner.services().resolve::<dyn CustomCatalogPort>()
+    }
+
+    /// Resolves the transactional document store port.
+    #[must_use]
+    pub fn documents(&self) -> Option<Arc<dyn DocumentStorePort>> {
+        self.inner.services().resolve::<dyn DocumentStorePort>()
+    }
+
+    /// Resolves the general ledger posting port.
+    #[must_use]
+    pub fn ledger(&self) -> Option<Arc<dyn LedgerPostingPort>> {
+        self.inner.services().resolve::<dyn LedgerPostingPort>()
+    }
+
+    /// Resolves the accumulation register port.
+    #[must_use]
+    pub fn accumulation_registers(&self) -> Option<Arc<dyn AccumulationRegisterPort>> {
+        self.inner
+            .services()
+            .resolve::<dyn AccumulationRegisterPort>()
+    }
+
+    /// Resolves the bitemporal information register port.
+    #[must_use]
+    pub fn info_registers(&self) -> Option<Arc<dyn InfoRegisterPort>> {
+        self.inner.services().resolve::<dyn InfoRegisterPort>()
+    }
+
+    /// Resolves the tax calculation port.
+    #[must_use]
+    pub fn tax(&self) -> Option<Arc<dyn TaxCalculationPort>> {
+        self.inner.services().resolve::<dyn TaxCalculationPort>()
+    }
+
+    /// Resolves the treasury & budget control port.
+    #[must_use]
+    pub fn treasury(&self) -> Option<Arc<dyn TreasuryPort>> {
+        self.inner.services().resolve::<dyn TreasuryPort>()
+    }
+
+    /// Resolves the fixed/intangible asset directory port.
+    #[must_use]
+    pub fn assets(&self) -> Option<Arc<dyn AssetDirectoryPort>> {
+        self.inner.services().resolve::<dyn AssetDirectoryPort>()
+    }
+
+    /// Resolves the SKD-style report query port.
+    #[must_use]
+    pub fn reports(&self) -> Option<Arc<dyn ReportQueryPort>> {
+        self.inner.services().resolve::<dyn ReportQueryPort>()
+    }
+
+    /// Resolves the printable document rendering port.
+    #[must_use]
+    pub fn print_forms(&self) -> Option<Arc<dyn PrintFormPort>> {
+        self.inner.services().resolve::<dyn PrintFormPort>()
     }
 }

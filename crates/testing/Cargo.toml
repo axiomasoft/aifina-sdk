@@ -9,13 +9,20 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-aifina-sdk = { path = "../sdk" }
+aifina-sdk = { workspace = true }
+aifina-sdk-domain = { workspace = true }
+aifina-sdk-metadata = { workspace = true }
+aifina-sdk-workflow = { workspace = true }
 erp-sdk-authz = { workspace = true }
 erp-sdk-core = { workspace = true }
+erp-sdk-metadata = { workspace = true }
 erp-sdk-ports = { workspace = true }
 erp-sdk-runtime = { workspace = true }
+erp-sdk-workflow = { workspace = true }
+hex = { workspace = true }
 semver = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 serde = { workspace = true }

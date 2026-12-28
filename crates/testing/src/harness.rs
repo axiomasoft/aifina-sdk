@@ -2,7 +2,14 @@
 
 use std::sync::{Arc, Mutex, RwLock};
 
-use aifina_sdk::{AifinaHost, AifinaRuntimeConfig};
+use aifina_sdk::{AifinaHost, AifinaRuntimeConfig, BuiltAifinaModule};
+use aifina_sdk_domain::{
+    AccountPlanPort, AccumulationRegisterPort, AssetDirectoryPort, CurrencyRatePort,
+    CustomCatalogPort, DocumentStorePort, InfoRegisterPort, LedgerPostingPort, OrgDirectoryPort,
+    PartyDirectoryPort, PrintFormPort, ReportQueryPort, StockCatalogPort, TaxCalculationPort,
+    TreasuryPort,
+};
+use aifina_sdk_workflow::DocumentLifecycleEngine;
 use erp_sdk_authz::{PolicySnapshotProvider, ScopePolicySnapshot};
 use erp_sdk_core::{
     EventEnvelope, ModuleEpochRecord, ProblemDetails, TenantCtx, UiSlotContribution,
@@ -16,6 +23,13 @@ use erp_sdk_runtime::{
     InMemoryBillingPort, InMemoryFederationBridgePort, InMemoryFileCustodyPort,
     InMemoryIdempotencyStore, InMemoryInboxPort, InMemoryNotificationPort, InMemoryOutboxPort,
     InMemoryQuotaMeteringPort, InMemoryWebhookIngressPort, ResolvedNavigation, block_on_sync,
+};
+
+use crate::sandbox::{
+    InMemoryAccountPlan, InMemoryAccumulationRegister, InMemoryAssetDirectory,
+    InMemoryCurrencyRates, InMemoryCustomCatalogStore, InMemoryDocumentStore, InMemoryInfoRegister,
+    InMemoryLedgerStore, InMemoryOrgDirectory, InMemoryPartyDirectory, InMemoryPrintRenderer,
+    InMemoryReportEngine, InMemoryStockCatalog, InMemoryTaxCalculator, InMemoryTreasuryStore,
 };
 
 /// Mutable policy provider used inside [`TestHost`] to swap active snapshots between assertions.
@@ -131,12 +145,43 @@ pub struct TestHost {
     pub federation: Arc<InMemoryFederationBridgePort>,
     /// Spy capturing all published events (`"*"`).
     pub spy_events: Arc<SpyEventSubscriber>,
+    /// In-memory organization directory.
+    pub orgs: Arc<InMemoryOrgDirectory>,
+    /// In-memory counterparty & contract directory.
+    pub parties: Arc<InMemoryPartyDirectory>,
+    /// In-memory stock items, warehouses & balances.
+    pub stock: Arc<InMemoryStockCatalog>,
+    /// In-memory chart of accounts.
+    pub accounts: Arc<InMemoryAccountPlan>,
+    /// In-memory currency rates.
+    pub currency_rates: Arc<InMemoryCurrencyRates>,
+    /// In-memory custom catalog store.
+    pub custom_catalogs: Arc<InMemoryCustomCatalogStore>,
+    /// In-memory document store & links.
+    pub documents: Arc<InMemoryDocumentStore>,
+    /// In-memory general ledger with strict Debit==Credit enforcement.
+    pub ledger: Arc<InMemoryLedgerStore>,
+    /// In-memory accumulation registers with `BalanceGuard`.
+    pub accumulation_registers: Arc<InMemoryAccumulationRegister>,
+    /// In-memory bitemporal info registers.
+    pub info_registers: Arc<InMemoryInfoRegister>,
+    /// In-memory exact tax calculator.
+    pub tax: Arc<InMemoryTaxCalculator>,
+    /// In-memory treasury & budget store.
+    pub treasury: Arc<InMemoryTreasuryStore>,
+    /// In-memory fixed asset directory.
+    pub assets: Arc<InMemoryAssetDirectory>,
+    /// In-memory SKD report engine.
+    pub reports: Arc<InMemoryReportEngine>,
+    /// In-memory print form renderer.
+    pub print_forms: Arc<InMemoryPrintRenderer>,
 }
 
 /// Builder for [`TestHost`].
 pub struct TestHostBuilder {
     config: AifinaRuntimeConfig,
     modules: Vec<Arc<dyn ErpModule>>,
+    aifina_modules: Vec<Arc<BuiltAifinaModule>>,
     initial_snapshot: ScopePolicySnapshot,
 }
 
@@ -147,6 +192,7 @@ impl TestHostBuilder {
         Self {
             config: AifinaRuntimeConfig::default(),
             modules: Vec::new(),
+            aifina_modules: Vec::new(),
             initial_snapshot,
         }
     }
@@ -158,14 +204,21 @@ impl TestHostBuilder {
         self
     }
 
-    /// Registers a module under test.
+    /// Registers a generic module under test.
     #[must_use]
     pub fn with_module(mut self, module: Arc<dyn ErpModule>) -> Self {
         self.modules.push(module);
         self
     }
 
-    /// Builds, boots, and readies the test host synchronously.
+    /// Registers a full 1C-grade [`BuiltAifinaModule`] under test.
+    #[must_use]
+    pub fn with_aifina_module(mut self, module: Arc<BuiltAifinaModule>) -> Self {
+        self.aifina_modules.push(module);
+        self
+    }
+
+    /// Builds, boots, and readies the test host synchronously with all 15 domain sandbox stores.
     pub fn build_and_boot(self) -> Result<TestHost, ProblemDetails> {
         let policy = Arc::new(MutablePolicyProvider::new(self.initial_snapshot));
         let outbox = Arc::new(InMemoryOutboxPort::default());
@@ -178,6 +231,22 @@ impl TestHostBuilder {
         let federation = Arc::new(InMemoryFederationBridgePort::default());
         let spy_events = Arc::new(SpyEventSubscriber::new("testing.spy", vec!["*".to_owned()]));
 
+        let orgs = Arc::new(InMemoryOrgDirectory::default());
+        let parties = Arc::new(InMemoryPartyDirectory::default());
+        let stock = Arc::new(InMemoryStockCatalog::default());
+        let accounts = Arc::new(InMemoryAccountPlan::default());
+        let currency_rates = Arc::new(InMemoryCurrencyRates::default());
+        let custom_catalogs = Arc::new(InMemoryCustomCatalogStore::default());
+        let documents = Arc::new(InMemoryDocumentStore::default());
+        let ledger = Arc::new(InMemoryLedgerStore::default());
+        let accumulation_registers = Arc::new(InMemoryAccumulationRegister::default());
+        let info_registers = Arc::new(InMemoryInfoRegister::default());
+        let tax = Arc::new(InMemoryTaxCalculator::default());
+        let treasury = Arc::new(InMemoryTreasuryStore::default());
+        let assets = Arc::new(InMemoryAssetDirectory::default());
+        let reports = Arc::new(InMemoryReportEngine::default());
+        let print_forms = Arc::new(InMemoryPrintRenderer::default());
+
         let mut builder = AifinaHost::builder()
             .with_runtime_config(self.config)
             .with_policy_resolver(Arc::clone(&policy) as Arc<dyn PolicySnapshotProvider>)
@@ -186,6 +255,9 @@ impl TestHostBuilder {
             .with_inbox(Arc::clone(&inbox) as _);
         for module in self.modules {
             builder = builder.with_module(module);
+        }
+        for module in self.aifina_modules {
+            builder = builder.with_aifina_module(module);
         }
         let host = builder.build()?;
 
@@ -205,6 +277,41 @@ impl TestHostBuilder {
             "federation.bridge.port",
             Arc::clone(&federation) as _,
         )?;
+
+        di.register_default::<dyn OrgDirectoryPort>("domain.orgs", Arc::clone(&orgs) as _)?;
+        di.register_default::<dyn PartyDirectoryPort>("domain.parties", Arc::clone(&parties) as _)?;
+        di.register_default::<dyn StockCatalogPort>("domain.stock", Arc::clone(&stock) as _)?;
+        di.register_default::<dyn AccountPlanPort>("domain.accounts", Arc::clone(&accounts) as _)?;
+        di.register_default::<dyn CurrencyRatePort>(
+            "domain.currency_rates",
+            Arc::clone(&currency_rates) as _,
+        )?;
+        di.register_default::<dyn CustomCatalogPort>(
+            "domain.custom_catalogs",
+            Arc::clone(&custom_catalogs) as _,
+        )?;
+        di.register_default::<dyn DocumentStorePort>(
+            "domain.documents",
+            Arc::clone(&documents) as _,
+        )?;
+        di.register_default::<dyn LedgerPostingPort>("domain.ledger", Arc::clone(&ledger) as _)?;
+        di.register_default::<dyn AccumulationRegisterPort>(
+            "domain.accumulation_registers",
+            Arc::clone(&accumulation_registers) as _,
+        )?;
+        di.register_default::<dyn InfoRegisterPort>(
+            "domain.info_registers",
+            Arc::clone(&info_registers) as _,
+        )?;
+        di.register_default::<dyn TaxCalculationPort>("domain.tax", Arc::clone(&tax) as _)?;
+        di.register_default::<dyn TreasuryPort>("domain.treasury", Arc::clone(&treasury) as _)?;
+        di.register_default::<dyn AssetDirectoryPort>("domain.assets", Arc::clone(&assets) as _)?;
+        di.register_default::<dyn ReportQueryPort>("domain.reports", Arc::clone(&reports) as _)?;
+        di.register_default::<dyn PrintFormPort>(
+            "domain.print_forms",
+            Arc::clone(&print_forms) as _,
+        )?;
+
         host.event_bus()
             .register_subscriber(None, Arc::clone(&spy_events) as _)?;
 
@@ -223,6 +330,21 @@ impl TestHostBuilder {
             webhooks,
             federation,
             spy_events,
+            orgs,
+            parties,
+            stock,
+            accounts,
+            currency_rates,
+            custom_catalogs,
+            documents,
+            ledger,
+            accumulation_registers,
+            info_registers,
+            tax,
+            treasury,
+            assets,
+            reports,
+            print_forms,
         })
     }
 }
@@ -317,5 +439,10 @@ impl TestHost {
     #[must_use]
     pub fn outbox_events(&self) -> Vec<OutboxEvent> {
         self.outbox.events()
+    }
+
+    /// Constructs a [`DocumentLifecycleEngine`] wired to this sandbox and all registered hooks.
+    pub fn lifecycle_engine(&self) -> Result<DocumentLifecycleEngine, ProblemDetails> {
+        self.host.lifecycle_engine()
     }
 }
