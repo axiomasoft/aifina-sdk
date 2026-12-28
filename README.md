@@ -1,34 +1,55 @@
 # aifina-sdk
 
-Autonomous contract and DTO kit for AiFina (`publish = false`, source commit and verified archive only; registry publication decision is open).
+Applied ERP Application SDK for the AiFina ecosystem (`publish = false`, `#![forbid(unsafe_code)]`, zero DB/PG/SQLite/Axum/Tokio runtime dependencies).
 
-## Ownership and Pins
+## Architecture & Pins
 
-- **Contract schema owner:** `aifina-sdk` (`contracts/sales-order-v1.contract.json`, `crates/contracts`).
-- **Base type source (single owner):** `axioma-core` (`BusinessDate`, `QtyScaled11`, `QtyMicro`, `PrefixedUlid`) pinned to `https://github.com/axiomasoft/erp-sdk.git` rev `4f8a044b08d43077ac7f4514da4ce864873b2046` (`default-features = false`).
-- **Consumer baseline (unchanged in G20a):** `https://github.com/axiomasoft/aifina.git` rev `455fb1e0a33e6ef9c99574444cbfaa47f9718092` (`Cargo.lock` SHA-256 `df9211c0adbcc096adae968c4793fd78c68b76ab7973d1af53f645b71d0faa2a`).
-- **No app server, no DB engine, no PG/SQLite driver, no path dependency to sibling repos.**
-- **Compatibility axes:** `versions.toml` (independent from `erp-sdk`; kit manifest schema verified in `erp-sdk@a1710bb2b8c401313eff983d3a1bdef016c19c2a`).
+- **Layer 1 base:** [`axiomasoft/erp-sdk`](https://github.com/axiomasoft/erp-sdk) pinned in `Cargo.toml` (`default-features = false`).
+- **Layer 3 host runtime:** [`axiomasoft/aifina`](https://github.com/axiomasoft/aifina) (Dual-DB PG19 `FORCE RLS` + encrypted SQLite 3.54 `STRICT`, 9-barrier HTTP/MCP/WS pipeline, Typst/XLSX renderer, Wasmtime host, Vue UI).
+- **Zero-duplication & purity invariants:** no `sqlx`, `rusqlite`, `axum`, `tokio`, `aifina-*`, or `airesto-*` dependencies in the SDK crates; zero `f32`/`f64` floats; checked integer/rational money arithmetic (`Money`, `QtyMicro`, `RationalRate`).
 
-## Layout
+## Workspace Layout (16 crates)
 
-See [docs/sdk-pyramid.md](docs/sdk-pyramid.md) for the full Layer 2 developer guide.
+| Crate | Path | Purpose |
+| --- | --- | --- |
+| `aifina-sdk-contracts` | `crates/contracts/` | Pure DTOs & contract schemas re-exporting `erp-sdk-core` |
+| `aifina-sdk-metadata` | `crates/metadata/` | Fluent builders for catalogs (hierarchy, `owner_catalog`), documents, accumulation/info/calculation registers, `MetadataExtensionPatch`, `MetadataRegistry` |
+| `aifina-sdk-domain` | `crates/domain/` | Tenant-scoped domain ports, atomic `DomainTx` / `PostingTransaction`, ecosystem ports (MCP, HITL, PII Vault, WORM, import, webhooks, search, WS, holdings) |
+| `aifina-sdk-accounting` | `crates/accounting/` | Chart of accounts, dimension interning, FX conversion/revaluation, balanced posting templates, `PeriodClosePipeline`, asset depreciation & lease math |
+| `aifina-sdk-inventory` | `crates/inventory/` | Lots, reservations, stocktake variance/SoD, pluggable `CostingStrategy` (`FIFO`, `LIFO`, `WeightedAverage`, `SpecificLot`) |
+| `aifina-sdk-documents` | `crates/documents/` | Document lifecycle state machine, `DocumentDerivationEngine`, `DocumentFlowGraph`, `DocumentHookPipeline` |
+| `aifina-sdk-treasury` | `crates/treasury/` | Budget limit & BDDS guard policies, calendar deferral, categorization rule engine, bounded subset-sum reconciliation matcher |
+| `aifina-sdk-tax-core` | `crates/tax-core/` | Country-agnostic tax regimes, brackets, `TaxPackHook`, tax registers & amendment deltas |
+| `aifina-sdk-reporting` | `crates/reporting/` | Analytical `ReportSchema`, HMAC-signed `DrilldownUri`, `WhatIfOverlay`, `PrintTemplateContract` |
+| `aifina-sdk-forms` | `crates/forms/` | Typed UI builders (`FormBuilder`, `ListViewBuilder`, `DocumentJournalBuilder`, `DashboardBuilder`, `PrintTemplateBuilder`, `ReportDefinitionBuilder`, `UiRuleExpr`) |
+| `aifina-sdk-workflow` | `crates/workflow/` | `DocumentLifecycleEngine`, `PostingCommitPlan`, acyclic `ApprovalGraph`, `ScheduledJobHandler`, `PeriodCloseHook` |
+| `aifina-sdk` | `crates/sdk/` | Single developer facade (`AifinaModuleBuilder`, `AifinaHost`, `prelude`, canonical slots/nav/personas/entitlements, DI overrides) |
+| `aifina-sdk-testing` | `crates/testing/` | In-memory sandbox, `TestHost`, fixtures, conformance assertions, backend-agnostic `run_domain_ports_compliance_suite` |
+| `aifina-sdk-kit` | `crates/kit/` | Reproducible kit packager, staged installer & rollback CLI |
+| `aifina-sdk-wasm-guest` | `crates/wasm-guest/` | `#![no_std]` + `alloc` helper crate for zero-float `aifina:sdk/plugin@1.0.0` WASM plugins |
+| `aifina-sdk-client` | `clients/aifina-sdk-client/` | Contract-matched HTTP client |
 
-- `crates/metadata/` — `aifina-sdk-metadata` (fluent builders for catalogs, documents, registers, tabular parts, module links, and `MetadataRegistry`).
-- `crates/domain/` — `aifina-sdk-domain` (typed IDs + 15 tenant-scoped domain ports for orgs, parties, stock, CoA, rates, custom catalogs, documents, GL, accumulation/info registers, tax, treasury, assets, reports, and print forms).
-- `crates/forms/` — `aifina-sdk-forms` (typed Managed Forms 2.0 `axioma.ui/v2`, report, and print template builders).
-- `crates/workflow/` — `aifina-sdk-workflow` (`DocumentLifecycleEngine`, posting hooks, approval DAGs, capability guards, scheduled jobs, and period-close hooks).
-- `crates/sdk/` — developer-facing `aifina-sdk` facade (`AifinaModuleBuilder`, `AifinaHost`, `prelude`, canonical slots/nav/personas/entitlements, typed domain & bridge facades, DI `ExtensionPoint<T>`).
-- `crates/testing/` — `aifina-sdk-testing` (full in-memory 1C sandbox, `TestHost`, `seed_standard_erp_world`, conformance assertions, and `procurement_1c_solution_test`).
-- `crates/contracts/` — pure DTO & descriptor crate re-exporting `erp-sdk-core` types.
-- `crates/kit/` — reproducible kit packager, staged installer, and rollback CLI.
-- `clients/` — contract-matched HTTP clients (`aifina-sdk-client`).
+## Reference Examples
+
+- `crates/sdk/examples/mini_erp.rs` — full trade & production reference solution (`cargo run --example mini_erp`)
+- `crates/sdk/examples/procurement_solution.rs` — procurement & warehouse receipt (`cargo run --example procurement_solution`)
+- `crates/sdk/examples/credit_limit_module.rs` — credit limit extension (`cargo run --example credit_limit_module`)
+- `examples/wasm_posting_plugin/` — standalone `wasm32-wasip2` zero-float posting hook plugin (excluded from workspace)
+
+## Documentation
+
+- [Developer Guide](docs/developer-guide.md) — complete guide from 15-minute quick start to WASM plugins & reference tables
+- [Extraction Matrix](docs/extraction-matrix.md) — module-by-module ownership map across `erp-sdk`, `aifina-sdk`, and `aifina`
+- [SDK Pyramid](docs/sdk-pyramid.md) — Layer 2 architecture overview
 
 ## Verification
 
 ```bash
-cargo metadata --locked --format-version 1
-cargo tree --locked -e features
-cargo test --locked
-cargo run --locked --example read_sales_order
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run --example mini_erp
+cargo run --example procurement_solution
+cargo run --example credit_limit_module
+cargo test --workspace --exclude aifina-sdk-contracts
+cargo test -p aifina-sdk-contracts --lib
 ```
