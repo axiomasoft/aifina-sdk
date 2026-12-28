@@ -11,13 +11,30 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
 
+pub mod agent_index;
 pub mod compatibility;
+pub mod docs_index;
 pub mod sales_order;
 
 // Re-export base types directly from the single upstream owner (`axioma-core`).
 pub use axioma_core::{BusinessDate, PrefixedUlid, QtyMicro, QtyScaled11};
 
+pub use agent_index::{
+    AgentArticleRef, AgentDeclaredTool, AgentIndexEntry, AgentIndexError, AgentIndexSnapshot,
+    AgentInvocationLog, AgentPermittedAction, AgentSearchRequest, AgentSearchResponse,
+    AgentToolStatus, DEFAULT_INSPECT_TOOL_NAME, McpToolCatalog, build_agent_index_from_docs,
+    evaluate_agent_record, search_agent_index, validate_agent_index_entry,
+    validate_agent_index_snapshot,
+};
 pub use compatibility::{CompatibilityDecision, CompatibilityPair, evaluate_compatibility_pair};
+pub use docs_index::{
+    COMPATIBLE_A2_RU_ORDER_URI, CliProfileMetadata, ConditionalExamplesRef, DocsArticleLink,
+    DocsConsumerBaselineRef, DocsExampleLink, DocsIndexEntry, DocsIndexError,
+    DocsIndexPublishRejection, DocsIndexSnapshot, DocsSchemaLink, DocsUpstreamErpSdkRef,
+    ENT_ORDER_SAVE_ABILITY, ENT_ORDER_SAVE_COMMAND, OrderAddFieldWorkflow, SamplePMetadata,
+    VerifiedSourceFragment, canonical_docs_snapshot_sha256, extract_verified_snippet,
+    publish_docs_candidate, search_docs_entries, sha256_hex, validate_docs_index_entry,
+};
 pub use sales_order::{
     ContractError, ECONOMIC_DATE_DESCRIPTOR, EconomicDateFieldDescriptor, MAX_SALES_ORDER_LINES,
     SALES_ORDER_CONTRACT_DESCRIPTOR, SALES_ORDER_MAX_YEAR, SALES_ORDER_MIN_YEAR,
