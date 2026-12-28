@@ -1,0 +1,16 @@
+name: aifina_flutter_grid
+description: "Standalone Flutter grid & typed paste protocol example for aifina-sdk (G24a O16 / Z318 and G24b O11 / Z319)."
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.3 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
