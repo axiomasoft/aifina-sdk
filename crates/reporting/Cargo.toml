@@ -10,13 +10,17 @@ publish.workspace = true
 description = "Pure analytical report schemas, HMAC-SHA256 JCS DrilldownUri codec, WhatIfOverlay, and print template contracts."
 
 [dependencies]
-base64           = { workspace = true }
-erp-sdk-core     = { workspace = true }
-erp-sdk-metadata = { workspace = true }
-hmac             = { workspace = true }
-serde            = { workspace = true }
-serde_json       = { workspace = true }
-sha2             = { workspace = true }
+aifina-sdk-domain = { workspace = true }
+aifina-sdk-ledger = { workspace = true }
+base64            = { workspace = true }
+erp-sdk-core      = { workspace = true }
+erp-sdk-metadata  = { workspace = true }
+erp-sdk-ports     = { workspace = true }
+hex               = { workspace = true }
+hmac              = { workspace = true }
+serde             = { workspace = true }
+serde_json        = { workspace = true }
+sha2              = { workspace = true }
 
 [lints]
 workspace = true

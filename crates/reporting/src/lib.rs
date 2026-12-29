@@ -1,8 +1,20 @@
 //! Pure analytical reporting schemas, HMAC-SHA256 JCS `DrilldownUri` codec, `WhatIfOverlay`
-//! contracts, and declarative `PrintTemplateContract` descriptors. Strictly zero DB/HTTP/Tokio.
+//! contracts, consolidation, query planner, rollup, disclosure controls, and real reporting engines.
+//! Strictly `#![forbid(unsafe_code)]`, zero floating-point arithmetic, zero DB/HTTP/Tokio deps.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
+
+pub mod cfo_whatif;
+pub mod consolidation;
+pub mod consolidation_snapshot;
+pub mod drilldown;
+pub mod osv_before_after_simulator;
+pub mod planner;
+pub mod reports;
+pub mod rollup;
+pub mod security;
+pub mod turnover;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -102,7 +114,63 @@ pub struct DrilldownPayload {
     pub line_ids: BTreeSet<PrefixedUlid>,
 }
 
-/// Signed URL-safe HMAC-SHA256 drilldown URI codec.
+/// Shared HMAC-SHA256 JCS URI signer used by both [`DrilldownUri`] and [`drilldown::uri_codec::DrilldownToken`].
+pub(crate) fn encode_signed_jcs_uri<T: Serialize>(
+    payload: &T,
+    signing_key: &[u8; 32],
+) -> Result<String, ProblemDetails> {
+    let jcs = canonicalize_jcs_bytes(payload).map_err(|e| invalid(e.to_string()))?;
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(signing_key).map_err(|e| invalid(e.to_string()))?;
+    mac.update(&jcs);
+    let sig = BASE64.encode(mac.finalize().into_bytes());
+    let capacity = base64::encoded_len(jcs.len(), false)
+        .and_then(|n| n.checked_add(DRILLDOWN_PREFIX.len() + "&sig=".len() + sig.len()))
+        .ok_or_else(|| invalid("drilldown URI length overflow"))?;
+    let mut uri = String::with_capacity(capacity);
+    uri.push_str(DRILLDOWN_PREFIX);
+    BASE64.encode_string(&jcs, &mut uri);
+    uri.push_str("&sig=");
+    uri.push_str(&sig);
+    Ok(uri)
+}
+
+/// Shared HMAC-SHA256 JCS URI verifier checking canonical byte equality before returning.
+pub(crate) fn verify_signed_jcs_uri<T: Serialize + for<'de> Deserialize<'de>>(
+    uri: &str,
+    signing_key: &[u8; 32],
+) -> Result<T, ProblemDetails> {
+    let rest = uri
+        .strip_prefix(DRILLDOWN_PREFIX)
+        .ok_or_else(|| invalid("invalid drilldown URI prefix"))?;
+    let (payload_b64, sig_b64) = rest
+        .split_once("&sig=")
+        .ok_or_else(|| invalid("missing drilldown signature"))?;
+    let payload_bytes = BASE64
+        .decode(payload_b64)
+        .map_err(|e| invalid(format!("invalid payload encoding: {e}")))?;
+    let sig_bytes = BASE64
+        .decode(sig_b64)
+        .map_err(|e| invalid(format!("invalid signature encoding: {e}")))?;
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(signing_key).map_err(|e| invalid(e.to_string()))?;
+    mac.update(&payload_bytes);
+    mac.verify_slice(&sig_bytes).map_err(|_| {
+        ProblemDetails::from_code(
+            "aifina.reporting.invalid_drilldown_signature",
+            "drilldown URI signature verification failed",
+        )
+        .with_status(403)
+    })?;
+    let decoded: T = serde_json::from_slice(&payload_bytes)
+        .map_err(|e| invalid(format!("invalid drilldown JSON: {e}")))?;
+    if canonicalize_jcs_bytes(&decoded).map_err(|e| invalid(e.to_string()))? != payload_bytes {
+        return Err(invalid("drilldown payload is not canonical RFC 8785 JCS"));
+    }
+    Ok(decoded)
+}
+
+/// Signed URL-safe HMAC-SHA256 drilldown URI codec backed by the shared canonical signer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrilldownUri;
 
@@ -112,48 +180,15 @@ impl DrilldownUri {
         payload: &DrilldownPayload,
         signing_key: &[u8; 32],
     ) -> Result<String, ProblemDetails> {
-        let jcs = canonicalize_jcs_bytes(payload).map_err(|e| invalid(e.to_string()))?;
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(signing_key).map_err(|e| invalid(e.to_string()))?;
-        mac.update(&jcs);
-        let sig = BASE64.encode(mac.finalize().into_bytes());
-        let mut uri = String::with_capacity(DRILLDOWN_PREFIX.len() + jcs.len() * 2 + sig.len() + 8);
-        uri.push_str(DRILLDOWN_PREFIX);
-        BASE64.encode_string(&jcs, &mut uri);
-        uri.push_str("&sig=");
-        uri.push_str(&sig);
-        Ok(uri)
+        encode_signed_jcs_uri(payload, signing_key)
     }
 
-    /// Verifies the HMAC-SHA256 signature and decodes a [`DrilldownPayload`].
+    /// Verifies the HMAC-SHA256 signature and canonical JCS bytes and decodes a [`DrilldownPayload`].
     pub fn verify_and_decode(
         uri: &str,
         signing_key: &[u8; 32],
     ) -> Result<DrilldownPayload, ProblemDetails> {
-        let rest = uri
-            .strip_prefix(DRILLDOWN_PREFIX)
-            .ok_or_else(|| invalid("invalid drilldown URI prefix"))?;
-        let (payload_b64, sig_b64) = rest
-            .split_once("&sig=")
-            .ok_or_else(|| invalid("missing drilldown signature"))?;
-        let payload_bytes = BASE64
-            .decode(payload_b64)
-            .map_err(|e| invalid(format!("invalid payload encoding: {e}")))?;
-        let sig_bytes = BASE64
-            .decode(sig_b64)
-            .map_err(|e| invalid(format!("invalid signature encoding: {e}")))?;
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(signing_key).map_err(|e| invalid(e.to_string()))?;
-        mac.update(&payload_bytes);
-        mac.verify_slice(&sig_bytes).map_err(|_| {
-            ProblemDetails::from_code(
-                "aifina.reporting.invalid_drilldown_signature",
-                "drilldown URI signature verification failed",
-            )
-            .with_status(403)
-        })?;
-        serde_json::from_slice(&payload_bytes)
-            .map_err(|e| invalid(format!("invalid drilldown JSON: {e}")))
+        verify_signed_jcs_uri(uri, signing_key)
     }
 }
 

@@ -45,6 +45,7 @@ dependencies = [
 name = "aifina-sdk-accounting"
 version = "0.1.0"
 dependencies = [
+ "aifina-sdk-domain",
  "aifina-sdk-ledger",
  "erp-sdk-core",
  "erp-sdk-ports",
@@ -165,9 +166,13 @@ dependencies = [
 name = "aifina-sdk-reporting"
 version = "0.1.0"
 dependencies = [
+ "aifina-sdk-domain",
+ "aifina-sdk-ledger",
  "base64",
  "erp-sdk-core",
  "erp-sdk-metadata",
+ "erp-sdk-ports",
+ "hex",
  "hmac",
  "serde",
  "serde_json",

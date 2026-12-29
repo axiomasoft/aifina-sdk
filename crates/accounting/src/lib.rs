@@ -10,11 +10,12 @@ pub use aifina_sdk_ledger;
 pub mod assets;
 pub mod coa;
 pub mod fx;
+pub mod lease;
 pub mod period_close;
 pub mod posting;
 
 pub use assets::{
-    AssetDepreciationEntry, AssetDepreciationMethod, AssetScheduleInput, FIXED_SCALE_18,
+    AssetDepreciationMethod, AssetDepreciationPeriodEntry, AssetScheduleInput, FIXED_SCALE_18,
     LeaseCashFlow, depreciate_period, mul_div_i128, present_value_act365,
 };
 pub use coa::{
