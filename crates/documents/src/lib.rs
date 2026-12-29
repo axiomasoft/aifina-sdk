@@ -372,7 +372,7 @@ impl DocumentHookPipeline {
 }
 
 fn invalid(msg: impl ToString) -> ProblemDetails {
-    ProblemDetails::from_code("aifina.documents.invalid", msg.to_string()).with_status(422)
+    ProblemDetails::from_code("aifina.validation.invalid_payload", msg.to_string()).with_status(400)
 }
 
 #[cfg(test)]

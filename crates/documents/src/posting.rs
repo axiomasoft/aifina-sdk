@@ -181,9 +181,7 @@ impl DocumentPostingContributor for PrimaryDocRecorder {
 }
 
 /// Sums absolute minor-unit cash movements with checked overflow detection.
-pub fn cash_magnitude(
-    mut amounts: impl Iterator<Item = i64>,
-) -> Result<i64, ProblemDetails> {
+pub fn cash_magnitude(mut amounts: impl Iterator<Item = i64>) -> Result<i64, ProblemDetails> {
     amounts
         .try_fold(0_i64, |sum, n| sum.checked_add(n.checked_abs()?))
         .ok_or_else(|| invalid("cash amount overflow"))
