@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
 
+pub use aifina_sdk_ledger;
 pub mod assets;
 pub mod coa;
 pub mod fx;

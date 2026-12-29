@@ -49,6 +49,7 @@ pub use aifina_sdk_documents;
 pub use aifina_sdk_domain;
 pub use aifina_sdk_forms;
 pub use aifina_sdk_inventory;
+pub use aifina_sdk_ledger;
 pub use aifina_sdk_metadata;
 pub use aifina_sdk_reporting;
 pub use aifina_sdk_tax_core;
