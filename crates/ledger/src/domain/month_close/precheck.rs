@@ -194,7 +194,7 @@ impl PrecheckAuditEngine {
             blk(
                 "MC-04",
                 line_id.to_string(),
-                "missing mandatory subkonto".into(),
+                "missing mandatory analytical dimension".into(),
             );
         }
         for (p, ov) in &facts.unclosed_ar_advances {

@@ -126,7 +126,7 @@ pub struct PrecheckFacts<Amount = i64, OptionalAmount = i64> {
     /// Accounts violating `disallow_negative_balance`.
     #[serde(default)]
     pub negative_disallowed_balances: BTreeMap<String, Amount>,
-    /// Lines missing mandatory subkonto.
+    /// Lines missing mandatory analytical dimension.
     #[serde(default)]
     pub missing_subkonto_lines: Vec<PrefixedUlid>,
     /// Unclosed AR advance overlaps (`62.01`/`62.02`).

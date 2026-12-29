@@ -180,7 +180,8 @@ impl DocumentPostingContributor for PrimaryDocRecorder {
     }
 }
 
-pub(crate) fn cash_magnitude(
+/// Sums absolute minor-unit cash movements with checked overflow detection.
+pub fn cash_magnitude(
     mut amounts: impl Iterator<Item = i64>,
 ) -> Result<i64, ProblemDetails> {
     amounts

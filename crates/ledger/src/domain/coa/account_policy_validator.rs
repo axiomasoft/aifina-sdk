@@ -35,7 +35,7 @@ pub struct ValidatedEntrySummary {
     pub leg_count: usize,
 }
 
-/// Pure domain validator enforcing `I1a + I1b`, synthetic account bans, subkonto requirements,
+/// Pure domain validator enforcing `I1a + I1b`, synthetic account bans, analytical dimension requirements,
 /// normal-side balance signs, and expanded contract settlement calculations.
 pub struct AccountPolicyValidator;
 
@@ -44,7 +44,7 @@ impl AccountPolicyValidator {
     /// - `legs.len() >= 2` (`ERR_SINGLE_LEG_FORBIDDEN`)
     /// - book scope compatibility (`ERR_BOOK_SCOPE_MISMATCH`)
     /// - postable leaf enforcement (`SYNTHETIC_ACCOUNT_POSTING`)
-    /// - required subkonto presence (`ERR_MISSING_REQUIRED_SUBKONTO`)
+    /// - required analytical dimension presence (`ERR_MISSING_REQUIRED_SUBKONTO`)
     /// - correspondence pairs stay within one book and one `AccountClass`
     /// - independent `I1a` (balance) and `I1b` (off-balance) zero-sum checks
     pub fn validate_entry_legs(

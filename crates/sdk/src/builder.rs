@@ -101,7 +101,7 @@ pub struct BuiltAifinaModule {
 }
 
 impl BuiltAifinaModule {
-    /// Returns the 1C-grade metadata, forms, reports, workflows, and hooks declared by this module.
+    /// Returns the ERP-grade metadata, forms, reports, workflows, and hooks declared by this module.
     #[must_use]
     pub const fn artifacts(&self) -> &AifinaModuleArtifacts {
         &self.artifacts
@@ -610,7 +610,7 @@ impl AifinaModuleBuilder {
         Ok(self)
     }
 
-    /// Declares a 1C-style master-data catalog specification.
+    /// Declares a ERP-style master-data catalog specification.
     #[must_use]
     pub fn catalog(mut self, spec: CatalogSpec) -> Self {
         self.artifacts.metadata.catalogs.push(spec);
@@ -666,7 +666,7 @@ impl AifinaModuleBuilder {
         self
     }
 
-    /// Registers a declarative SKD-style report specification.
+    /// Registers a declarative analytical report specification.
     #[must_use]
     pub fn report(mut self, spec: ReportSpec) -> Self {
         self.artifacts.reports.push(spec);
