@@ -6,6 +6,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
 
+pub mod application;
+pub mod domain;
+pub mod ports;
+
 use erp_sdk_core::{
     BusinessDate, CurrencyCode, Money, ProblemDetails, RationalRate, RoundingMode, TenantCtx,
     div_rounded,
@@ -104,14 +108,12 @@ pub fn compute_tax_amount(
             .ok_or_else(|| invalid("tax net underflow"))?;
         (net, tax, a)
     } else {
-        let tax_num = a
-            .checked_mul(num)
-            .ok_or_else(|| invalid("tax num overflow"))?;
-        let tax = div_rounded(tax_num, den, rounding).map_err(|e| invalid(e.to_string()))?;
-        let gross = a
+        let tax = domain::calculator::calculate(amount, rate, rounding, 2)
+            .map_err(|e| invalid(e.to_string()))?;
+        let gross = amount
             .checked_add(tax)
-            .ok_or_else(|| invalid("tax gross overflow"))?;
-        (a, tax, gross)
+            .map_err(|e| invalid(e.to_string()))?;
+        (a, i128::from(tax.minor), i128::from(gross.minor))
     };
     Ok(TaxQuote {
         net: to_money(net_i128, amount.currency)?,
