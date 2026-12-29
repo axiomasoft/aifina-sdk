@@ -13,6 +13,7 @@ description = "Pure ledger domain primitives, CoA types, dimensions, journal str
 aifina-sdk-domain = { workspace = true }
 blake3            = { workspace = true }
 erp-sdk-core      = { workspace = true }
+erp-sdk-ports     = { workspace = true }
 serde             = { workspace = true }
 serde_json        = { workspace = true }
 twox-hash         = { workspace = true }

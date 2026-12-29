@@ -85,6 +85,9 @@ dependencies = [
 name = "aifina-sdk-documents"
 version = "0.1.0"
 dependencies = [
+ "aifina-sdk-domain",
+ "aifina-sdk-ledger",
+ "blake3",
  "erp-sdk-core",
  "erp-sdk-ports",
  "serde",
@@ -145,6 +148,7 @@ dependencies = [
  "aifina-sdk-domain",
  "blake3",
  "erp-sdk-core",
+ "erp-sdk-ports",
  "jiff",
  "proptest",
  "serde",
