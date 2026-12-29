@@ -94,7 +94,8 @@ impl PivotPlan {
         })
     }
 
-    pub(crate) fn limits(&self, parent: Option<&PrefixedUlid>) -> Result<(u64, u64), &'static str> {
+    /// Returns row/column cost limits for this pivot plan.
+    pub fn limits(&self, parent: Option<&PrefixedUlid>) -> Result<(u64, u64), &'static str> {
         if self.expansion == Expansion::LazyChildren && parent.is_none() {
             return Err("ERR_QUERY_PARENT_REQUIRED");
         }

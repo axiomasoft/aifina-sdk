@@ -100,7 +100,8 @@ pub struct TrialBalanceFold {
 }
 
 impl TrialBalanceFold {
-    pub(crate) fn new(
+    /// Creates a new trial-balance fold accumulator.
+    pub fn new(
         period: Option<DateRange>,
         layer: AccountingLayer,
         grain: SettlementGrain,
@@ -123,11 +124,8 @@ impl TrialBalanceFold {
         self.layer
     }
 
-    pub(crate) fn push(
-        &mut self,
-        snapshot: &Snapshot,
-        line: &ReportLine,
-    ) -> Result<(), &'static str> {
+    /// Pushes one report line into the trial balance.
+    pub fn push(&mut self, snapshot: &Snapshot, line: &ReportLine) -> Result<(), &'static str> {
         if !snapshot.contains(&line.org, line.book, line.committed_seq)?
             || self.account.as_ref().is_some_and(|id| id != &line.account)
             || self.period.is_some_and(|p| line.occurred_on > p.end())
@@ -229,7 +227,8 @@ impl TrialBalanceFold {
         activity.saldo(*kind, &unit, false)
     }
 
-    pub(crate) fn finish(&self) -> Result<TrialBalance, &'static str> {
+    /// Finalizes the trial-balance output.
+    pub fn finish(&self) -> Result<TrialBalance, &'static str> {
         if self.control.values().any(|net| *net != 0) {
             return Err("ERR_UNBALANCED_PARTITION");
         }

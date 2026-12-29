@@ -25,7 +25,8 @@ pub enum AssetClass {
 }
 
 impl AssetClass {
-    pub(crate) const fn account(self) -> &'static str {
+    /// Returns the default ledger account code for this asset class.
+    pub const fn account(self) -> &'static str {
         match self {
             Self::Fixed => "01",
             Self::LeasePpa01_03 => "01.03",

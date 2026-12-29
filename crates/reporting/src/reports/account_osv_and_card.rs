@@ -51,10 +51,8 @@ pub fn key(line: &ReportLine, watermark: u64) -> KeysetCursor {
 }
 
 /// Parse the same canonical tuple for an in-memory page or a bound SQL seek.
-pub(crate) fn position(
-    after: &KeysetCursor,
-    pin: u64,
-) -> Result<(BusinessDate, u64), &'static str> {
+/// Computes an account position from opening/movement accumulators.
+pub fn position(after: &KeysetCursor, pin: u64) -> Result<(BusinessDate, u64), &'static str> {
     const INVALID: &str = "ERR_QUERY_CURSOR";
     let mut parts = after.sort_key.split('/');
     let day = parts

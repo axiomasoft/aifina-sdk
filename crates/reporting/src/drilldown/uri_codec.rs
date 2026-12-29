@@ -56,14 +56,16 @@ struct Payload {
 
 /// Keep the v1 signed ID set, never a second copy of the contributing journal.
 /// This is the complete-visibility case only. A partial cell cannot be signed.
-pub(crate) struct DrilldownCell {
+/// Builder for a signed complete-visibility drilldown cell URI.
+pub struct DrilldownCell {
     payload: Payload,
     horizon: u64,
     total: i128,
 }
 
 impl DrilldownCell {
-    pub(crate) fn new(scope: DrilldownScope, horizon: u64) -> Self {
+    /// Creates a new drilldown cell accumulator.
+    pub fn new(scope: DrilldownScope, horizon: u64) -> Self {
         Self {
             payload: Payload {
                 scope,
@@ -75,7 +77,8 @@ impl DrilldownCell {
         }
     }
 
-    pub(crate) fn push(&mut self, row: &ReportLine, visible: bool) -> Result<(), &'static str> {
+    /// Appends one contributing report line to the cell.
+    pub fn push(&mut self, row: &ReportLine, visible: bool) -> Result<(), &'static str> {
         if !visible
             || !self.payload.scope.admits(row, self.horizon)
             || !self.payload.line_ids.insert(row.line_id.clone())
@@ -89,7 +92,8 @@ impl DrilldownCell {
         Ok(())
     }
 
-    pub(crate) fn sign(&self, key: &[u8; 32]) -> Result<String, &'static str> {
+    /// Signs and encodes the drilldown cell URI.
+    pub fn sign(&self, key: &[u8; 32]) -> Result<String, &'static str> {
         let scope = &self.payload.scope;
         if scope.period.start() > scope.period.end() {
             return Err(SCOPE);
@@ -173,7 +177,8 @@ impl DrilldownToken {
         })
     }
 
-    pub(crate) fn admits(&self, row: &ReportLine) -> bool {
+    /// Checks whether this verified token admits `row`.
+    pub fn admits(&self, row: &ReportLine) -> bool {
         self.payload.scope.admits(row, self.horizon) && self.payload.line_ids.contains(&row.line_id)
     }
 

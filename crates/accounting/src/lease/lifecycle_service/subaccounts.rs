@@ -25,8 +25,9 @@ pub(super) fn derecognize(
     Ok(())
 }
 
+/// Standalone deferred tax balance valuation for a lease leg.
 #[derive(serde::Serialize)]
-pub(crate) struct DeferredBalance {
+pub struct DeferredBalance {
     kind: String,
     id: erp_sdk_core::PrefixedUlid,
     difference: Money,
@@ -35,7 +36,7 @@ pub(crate) struct DeferredBalance {
 
 impl Lease {
     /// Standalone valuation at the requested rate, before month-close aggregation.
-    pub(crate) fn deferred_balances(
+    pub fn deferred_balances(
         &self,
         rate: RationalRate,
     ) -> Result<Vec<DeferredBalance>, AssetError> {
@@ -57,7 +58,8 @@ impl Lease {
             .collect()
     }
 
-    pub(crate) fn remeasure(
+    /// Remeasures a lease upon partial surrender of capitalized rights or standard modification.
+    pub fn remeasure(
         &self,
         command: ModifyLease,
         share: Option<RationalRate>,

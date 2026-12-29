@@ -30,12 +30,8 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub(crate) fn contains(
-        &self,
-        org: &OrgId,
-        book: BookScope,
-        seq: u64,
-    ) -> Result<bool, &'static str> {
+    /// Returns whether `committed_seq` is included in this snapshot for `(org, book)`.
+    pub fn contains(&self, org: &OrgId, book: BookScope, seq: u64) -> Result<bool, &'static str> {
         if org != &self.org {
             return Err("ERR_QUERY_TENANT_SCOPE");
         }

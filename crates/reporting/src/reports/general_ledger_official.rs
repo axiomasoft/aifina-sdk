@@ -25,14 +25,16 @@ pub fn general_ledger_official(
     ledger.finish(usize::MAX)
 }
 
-pub(crate) struct MonthlyLedger {
+/// Monthly official general-ledger accumulator.
+pub struct MonthlyLedger {
     period: DateRange,
     grain: SettlementGrain,
     active: BTreeMap<BusinessDate, TrialBalanceFold>,
 }
 
 impl MonthlyLedger {
-    pub(crate) fn new(
+    /// Creates a new monthly general-ledger accumulator.
+    pub fn new(
         snapshot: &Snapshot,
         period: DateRange,
         grain: SettlementGrain,
@@ -47,7 +49,8 @@ impl MonthlyLedger {
         })
     }
 
-    pub(crate) fn window(period: DateRange, date: BusinessDate) -> Result<DateRange, &'static str> {
+    /// Resolves the calendar-month window containing `date` clipped to `period`.
+    pub fn window(period: DateRange, date: BusinessDate) -> Result<DateRange, &'static str> {
         let date = date.max(period.start()).inner();
         let first = date.first_of_month();
         let last = date.last_of_month();
@@ -59,7 +62,8 @@ impl MonthlyLedger {
             .map_err(|_| "ERR_QUERY_PERIOD")
     }
 
-    pub(crate) fn push(
+    /// Pushes one report line into the monthly ledger.
+    pub fn push(
         &mut self,
         snapshot: &Snapshot,
         line: &ReportLine,
@@ -80,7 +84,8 @@ impl MonthlyLedger {
         Ok(Some(window))
     }
 
-    pub(crate) fn finish(
+    /// Finalizes the monthly general-ledger result.
+    pub fn finish(
         mut self,
         mut remaining: usize,
     ) -> Result<BTreeMap<BusinessDate, Accounts>, &'static str> {
