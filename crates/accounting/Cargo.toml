@@ -10,9 +10,11 @@ publish.workspace = true
 description = "Pure accounting, CoA, dimensions, FX, balanced posting, period-close pipeline, fixed assets, and lease math."
 
 [dependencies]
-erp-sdk-core     = { workspace = true }
-erp-sdk-ports    = { workspace = true }
-erp-sdk-workflow = { workspace = true }
+aifina-sdk-domain = { workspace = true }
+aifina-sdk-ledger = { workspace = true }
+erp-sdk-core      = { workspace = true }
+erp-sdk-ports     = { workspace = true }
+erp-sdk-workflow  = { workspace = true }
 serde            = { workspace = true }
 serde_json       = { workspace = true }
 sha2             = { workspace = true }

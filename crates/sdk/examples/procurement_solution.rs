@@ -1,11 +1,11 @@
-//! Flagship 1C-grade reference mini-configuration: **"Procurement & Warehouse Receipt"**.
+//! Flagship ERP-grade reference mini-configuration: **"Procurement & Warehouse Receipt"**.
 //!
 //! Demonstrates building a complete ERP solution purely via `aifina-sdk` (zero DB/Tokio/host internals):
 //! - Catalog (`procurement.supplier_group`), Document (`procurement.goods_receipt`),
 //!   Accumulation Register (`procurement.stock_balance`, `ForbidNegative`),
 //!   Bitemporal Info Register (`procurement.supplier_prices`),
 //!   ModuleLink (`purchase_order`)
-//! - Strongly-typed Managed Form 2.0 (`FormBuilder`) + print template + SKD report
+//! - Strongly-typed Managed Form 2.0 (`FormBuilder`) + print template + analytical report
 //! - Acyclic `ApprovalGraph` (`manager` -> `cfo`)
 //! - Multi-leg balanced `PostingCommitPlan` hook (`Dt 41.01 + Dt 19.03 = Ct 60.01`)
 //! - Reading core directories via DI, tax calculation, posting, printing, reporting, and red-storno!

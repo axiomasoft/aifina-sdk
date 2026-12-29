@@ -9,6 +9,7 @@ members = [
     "crates/contracts",
     "crates/metadata",
     "crates/domain",
+    "crates/ledger",
     "crates/accounting",
     "crates/inventory",
     "crates/documents",
@@ -20,8 +21,10 @@ members = [
     "crates/sdk",
     "crates/testing",
     "crates/kit",
+    "crates/wasm-guest",
     "clients/aifina-sdk-client",
 ]
+exclude = ["examples/wasm_posting_plugin"]
 
 [workspace.package]
 version = "0.1.0"
@@ -56,16 +59,18 @@ undocumented_unsafe_blocks = "deny"
 # Pinned Dependencies (`default-features = false`; zero DB/PG/Axum/Tokio)
 # -----------------------------------------------------------------------------
 [workspace.dependencies]
-erp-sdk-core     = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
-erp-sdk-ports    = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
-erp-sdk-authz    = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
-erp-sdk-runtime  = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
-erp-sdk-metadata = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
-erp-sdk-workflow = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
+erp-sdk-core          = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-ports         = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-authz         = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-runtime       = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-metadata      = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-workflow      = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-content-watch = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
 
 aifina-sdk-contracts  = { path = "crates/contracts", default-features = false }
 aifina-sdk-metadata   = { path = "crates/metadata", default-features = false }
 aifina-sdk-domain     = { path = "crates/domain", default-features = false }
+aifina-sdk-ledger     = { path = "crates/ledger", default-features = false }
 aifina-sdk-accounting = { path = "crates/accounting", default-features = false }
 aifina-sdk-inventory  = { path = "crates/inventory", default-features = false }
 aifina-sdk-documents  = { path = "crates/documents", default-features = false }
@@ -78,11 +83,17 @@ aifina-sdk            = { path = "crates/sdk", default-features = false }
 aifina-sdk-testing    = { path = "crates/testing", default-features = false }
 
 base64           = { version = "0.23", default-features = false, features = ["std"] }
+blake3           = { version = "1.5", default-features = false, features = ["std"] }
+cel              = { version = "=0.16.1", default-features = false, features = ["parser_pratt"] }
+ed25519-dalek    = { version = "3.0", default-features = false, features = ["alloc", "fast", "zeroize"] }
 hex              = { version = "0.4.3", default-features = false, features = ["alloc"] }
 hmac             = { version = "0.13", default-features = false }
+jiff             = { version = "0.2", default-features = false, features = ["std"] }
+proptest         = { version = "1.6", default-features = false, features = ["std", "bit-set"] }
 semver           = { version = "1.0", default-features = false, features = ["std", "serde"] }
 serde            = { version = "1.0", default-features = false, features = ["derive", "std"] }
 serde_json       = { version = "1.0", default-features = false, features = ["std", "preserve_order"] }
 sha2             = { version = "0.11.3", default-features = false }
 thiserror        = { version = "2.0", default-features = false, features = ["std"] }
 tracing          = { version = "0.1", default-features = false, features = ["std"] }
+twox-hash        = { version = "2.1.5", default-features = false, features = ["xxhash3_64"] }

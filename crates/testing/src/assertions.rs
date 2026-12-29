@@ -219,7 +219,7 @@ pub fn assert_ui_slot_security(
     Ok(())
 }
 
-/// Asserts the host's merged 1C metadata bundle validates cleanly with a 64-hex JCS SHA-256 digest.
+/// Asserts the host's merged ERP metadata bundle validates cleanly with a 64-hex JCS SHA-256 digest.
 pub fn assert_metadata_valid(host: &TestHost) -> Result<String, ProblemDetails> {
     let snap = host.host().metadata_snapshot();
     let digest = snap.bundle.validate()?;

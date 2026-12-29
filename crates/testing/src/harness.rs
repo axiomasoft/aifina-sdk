@@ -226,7 +226,7 @@ impl TestHostBuilder {
         self
     }
 
-    /// Registers a full 1C-grade [`BuiltAifinaModule`] under test.
+    /// Registers a full ERP-grade [`BuiltAifinaModule`] under test.
     #[must_use]
     pub fn with_aifina_module(mut self, module: Arc<BuiltAifinaModule>) -> Self {
         self.aifina_modules.push(module);

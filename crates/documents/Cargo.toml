@@ -10,11 +10,18 @@ publish.workspace = true
 description = "Pure document lifecycle state machine, derivation engine, flow graph, and ordered hook pipeline."
 
 [dependencies]
-erp-sdk-core = { workspace = true }
-erp-sdk-ports = { workspace = true }
-serde        = { workspace = true }
-serde_json   = { workspace = true }
-thiserror    = { workspace = true }
+aifina-sdk-domain = { workspace = true }
+aifina-sdk-ledger = { workspace = true }
+blake3            = { workspace = true }
+erp-sdk-core      = { workspace = true }
+erp-sdk-ports     = { workspace = true }
+serde             = { workspace = true }
+serde_json        = { workspace = true }
+thiserror         = { workspace = true }
+
+[features]
+default = []
+legacy-ocr-prep = []
 
 [lints]
 workspace = true
