@@ -5,6 +5,20 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
 
+pub mod bdds_guard;
+pub mod budget_limits;
+pub mod calendar_deferral;
+pub mod calendar_deferral_decision;
+pub mod categorization_memory;
+pub mod escalation_decision;
+pub mod financial_contracts;
+pub mod forecast;
+pub mod payment_calendar;
+pub mod payment_request_state;
+pub mod reconciler;
+pub mod review_digest;
+pub mod statement_import;
+
 use erp_sdk_core::{BusinessDate, Money, ProblemDetails};
 use serde::{Deserialize, Serialize};
 

@@ -215,7 +215,9 @@ dependencies = [
 name = "aifina-sdk-treasury"
 version = "0.1.0"
 dependencies = [
+ "aifina-sdk-domain",
  "erp-sdk-core",
+ "erp-sdk-ports",
  "serde",
  "serde_json",
  "thiserror",
