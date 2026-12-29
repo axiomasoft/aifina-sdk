@@ -159,3 +159,99 @@ pub enum SettlementQuery {
     /// Read immutable FX revaluation audit rows (`fin_fx_revaluation`).
     FxRevaluations(FxRevaluationQueryFilter),
 }
+
+/// Index path of a `fin.open_items` read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenItemsAccess {
+    /// Single row by primary key.
+    ById,
+    /// Rows of one counterparty (`fin_open_item_party_date_idx`).
+    ByParty,
+    /// Whole organization in date order (`fin_open_item_org_date_idx`).
+    Scan,
+}
+
+impl OpenItemsFilter {
+    /// Chooses the query variant for the supplied filters.
+    #[must_use]
+    pub const fn access(&self) -> OpenItemsAccess {
+        if self.open_item_id.is_some() {
+            OpenItemsAccess::ById
+        } else if self.party_id.is_some() {
+            OpenItemsAccess::ByParty
+        } else {
+            OpenItemsAccess::Scan
+        }
+    }
+}
+
+/// Index path of a `fin.settlement_batches` read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchesAccess {
+    /// Single batch by primary key.
+    ById,
+    /// Batches that touch one open item (`fin_settlement_leg_item_idx`).
+    ByOpenItem,
+    /// Whole organization in creation order (`fin_settlement_batch_org_created_idx`).
+    Scan,
+}
+
+impl SettlementBatchesFilter {
+    /// Chooses the query variant for the supplied filters.
+    #[must_use]
+    pub const fn access(&self) -> BatchesAccess {
+        if self.batch_id.is_some() {
+            BatchesAccess::ById
+        } else if self.open_item_id.is_some() {
+            BatchesAccess::ByOpenItem
+        } else {
+            BatchesAccess::Scan
+        }
+    }
+}
+
+/// Index path of a `fin.settlement_allocations` read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AllocationsAccess {
+    /// Single allocation by batch primary key.
+    ById,
+    /// Whole organization in creation order.
+    Scan,
+}
+
+impl SettlementAllocationsFilter {
+    /// Chooses the query variant for the supplied filters.
+    #[must_use]
+    pub const fn access(&self) -> AllocationsAccess {
+        if self.batch_id.is_some() {
+            AllocationsAccess::ById
+        } else {
+            AllocationsAccess::Scan
+        }
+    }
+}
+
+/// Index path of a `fin.settlement_balances` read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BalancesAccess {
+    /// Lines of one counterparty (`fin_journal_line_party_contract_idx`).
+    ByParty,
+    /// Entries of one posting period (`fin_journal_entry_org_period_idx`).
+    ByPeriod,
+    /// Every sealed line of the book.
+    Scan,
+}
+
+impl SettlementBalancesFilter {
+    /// Chooses the query variant for the supplied filters.
+    #[must_use]
+    pub const fn access(&self) -> BalancesAccess {
+        if self.party_id.is_some() {
+            BalancesAccess::ByParty
+        } else if self.period_id.is_some() {
+            BalancesAccess::ByPeriod
+        } else {
+            BalancesAccess::Scan
+        }
+    }
+}
