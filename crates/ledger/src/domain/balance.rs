@@ -51,7 +51,8 @@ pub fn exact_micro(q: QtyScaled11) -> Result<QtyMicro, ProblemDetails> {
         .map(QtyMicro)
         .map_err(|_| invalid("quantity exceeds i64"))
 }
-pub(crate) fn invalid(detail: &str) -> ProblemDetails {
+/// Builds a validation `ProblemDetails` for ledger balance invariants.
+pub fn invalid(detail: &str) -> ProblemDetails {
     ProblemDetails::from_code("aifina.validation.invalid_payload", detail)
 }
 /// Merge repeated resources and establish a common lock order before any probes.

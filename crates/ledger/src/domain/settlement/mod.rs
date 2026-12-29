@@ -33,7 +33,8 @@ pub use types::{
 
 use erp_sdk_core::ProblemDetails;
 
-pub(crate) fn invalid_settlement(code: &str, detail: impl Into<String>) -> ProblemDetails {
+/// Builds a 422 validation `ProblemDetails` for settlement invariants.
+pub fn invalid_settlement(code: &str, detail: impl Into<String>) -> ProblemDetails {
     ProblemDetails::from_code(code, detail.into()).with_status(422)
 }
 
