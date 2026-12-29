@@ -11,6 +11,7 @@ pub mod calendar_deferral;
 pub mod calendar_deferral_decision;
 pub mod categorization_memory;
 pub mod escalation_decision;
+pub mod execution_limit_guard;
 pub mod financial_contracts;
 pub mod forecast;
 pub mod payment_calendar;
@@ -61,14 +62,29 @@ pub struct BddsBudgetGuard {
 }
 
 impl BddsBudgetGuard {
+    fn to_core_guard(&self) -> Result<bdds_guard::BddsBudgetGuard, ProblemDetails> {
+        let policy = match self.policy {
+            BudgetOverrunPolicy::Signal => bdds_guard::LimitPolicy::Signal,
+            BudgetOverrunPolicy::BlockingEscalate => bdds_guard::LimitPolicy::BlockingEscalate,
+        };
+        let org_id = erp_sdk_core::OrgId::from_parts(0, 0, 1);
+        let id = erp_sdk_core::PrefixedUlid::from_parts("lim", 0, 0, 1)
+            .map_err(|e| invalid(e.to_string()))?;
+        bdds_guard::BddsBudgetGuard::new(
+            org_id,
+            id,
+            self.limit,
+            self.reserved,
+            self.consumed,
+            policy,
+        )
+    }
+
     /// Computes `(available_before, overrun)` using checked arithmetic and currency parity.
     pub fn available_and_overrun(&self, amount: Money) -> Result<(Money, Money), ProblemDetails> {
-        if amount.minor <= 0 {
-            return Err(invalid("reservation amount must be strictly positive"));
-        }
-        if amount.currency != self.limit.currency
-            || self.reserved.currency != self.limit.currency
+        if self.reserved.currency != self.limit.currency
             || self.consumed.currency != self.limit.currency
+            || amount.currency != self.limit.currency
         {
             return Err(ProblemDetails::from_code(
                 "aifina.treasury.budget_currency_mismatch",
@@ -76,57 +92,46 @@ impl BddsBudgetGuard {
             )
             .with_status(422));
         }
-        let used = self
-            .consumed
-            .checked_add(self.reserved)
-            .map_err(map_money)?;
-        let avail_minor = self
-            .limit
-            .minor
-            .checked_sub(used.minor)
-            .ok_or_else(|| invalid("budget available overflow"))?
-            .max(0);
-        let projected = used.checked_add(amount).map_err(map_money)?;
-        let overrun_minor = projected
-            .minor
-            .checked_sub(self.limit.minor)
-            .ok_or_else(|| invalid("budget overrun overflow"))?
-            .max(0);
-        Ok((
-            Money::new(avail_minor, self.limit.currency).map_err(map_money)?,
-            Money::new(overrun_minor, self.limit.currency).map_err(map_money)?,
-        ))
+        self.to_core_guard()?.available_and_overrun(amount)
     }
 
-    /// Reserves `amount` or leaves counters unchanged on blocking escalation.
+    /// Reserves `amount` or leaves counters untouched on blocking escalation.
     pub fn reserve(&mut self, amount: Money) -> Result<BudgetReservationOutcome, ProblemDetails> {
-        let (_, overrun) = self.available_and_overrun(amount)?;
-        let next_reserved = self.reserved.checked_add(amount).map_err(map_money)?;
-        if overrun.minor > 0 && self.policy == BudgetOverrunPolicy::BlockingEscalate {
-            return Ok(BudgetReservationOutcome::Escalated);
+        if self.reserved.currency != self.limit.currency
+            || self.consumed.currency != self.limit.currency
+            || amount.currency != self.limit.currency
+        {
+            return Err(ProblemDetails::from_code(
+                "aifina.treasury.budget_currency_mismatch",
+                "payment currency does not match budget line currency",
+            )
+            .with_status(422));
         }
-        self.reserved = next_reserved;
-        Ok(if overrun.minor > 0 {
-            BudgetReservationOutcome::Signalled
-        } else {
-            BudgetReservationOutcome::WithinLimit
+        let mut core = self.to_core_guard()?;
+        let outcome = core.reserve(amount)?;
+        self.reserved = core.balances().0;
+        Ok(match outcome {
+            bdds_guard::Reservation::WithinLimit => BudgetReservationOutcome::WithinLimit,
+            bdds_guard::Reservation::Signalled => BudgetReservationOutcome::Signalled,
+            bdds_guard::Reservation::EscalatedCfo => BudgetReservationOutcome::Escalated,
         })
     }
 
     /// Releases an outstanding reservation using checked subtraction.
     pub fn release(&mut self, amount: Money) -> Result<(), ProblemDetails> {
-        if amount.minor <= 0 || amount.minor > self.reserved.minor {
-            return Err(invalid("invalid release amount"));
-        }
-        self.reserved = self.reserved.checked_sub(amount).map_err(map_money)?;
+        let mut core = self.to_core_guard()?;
+        core.release(amount)?;
+        self.reserved = core.balances().0;
         Ok(())
     }
 
     /// Moves a settled amount from `reserved` to `consumed`.
     pub fn consume(&mut self, amount: Money) -> Result<(), ProblemDetails> {
-        let next_consumed = self.consumed.checked_add(amount).map_err(map_money)?;
-        self.release(amount)?;
-        self.consumed = next_consumed;
+        let mut core = self.to_core_guard()?;
+        core.consume(amount)?;
+        let (reserved, consumed) = core.balances();
+        self.reserved = reserved;
+        self.consumed = consumed;
         Ok(())
     }
 }
@@ -363,10 +368,6 @@ fn subset_dfs(items: &[i64], idx: usize, remaining: i64, chosen: &mut Vec<usize>
         chosen.pop();
     }
     subset_dfs(items, idx + 1, remaining, chosen)
-}
-
-fn map_money(err: impl std::fmt::Display) -> ProblemDetails {
-    invalid(err.to_string())
 }
 
 fn invalid(msg: impl Into<String>) -> ProblemDetails {
