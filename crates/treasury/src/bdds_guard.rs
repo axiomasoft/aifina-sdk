@@ -2,7 +2,8 @@
 use erp_sdk_core::{Money, OrgId, PrefixedUlid, ProblemDetails};
 use serde::{Deserialize, Serialize};
 
-pub(crate) fn invalid(detail: impl ToString) -> ProblemDetails {
+/// Builds a 422 validation `ProblemDetails` for treasury invariants.
+pub fn invalid(detail: impl ToString) -> ProblemDetails {
     ProblemDetails::from_code("aifina.validation.invalid_payload", detail.to_string())
         .with_status(422)
 }

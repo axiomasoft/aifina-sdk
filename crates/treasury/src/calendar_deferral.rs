@@ -281,7 +281,7 @@ impl CalendarDeferralService {
     }
 
     /// Return a mutable reference to an org-scoped deferral record for decision logic.
-    pub(crate) fn get_mut_scoped(
+    pub fn get_mut_scoped(
         &mut self,
         org_id: &OrgId,
         deferral_id: &PrefixedUlid,
