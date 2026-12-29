@@ -1,5 +1,11 @@
 # Zero-Duplication Extraction Matrix (`aifina` → `erp-sdk` / `aifina-sdk`)
 
+> **Physical Deduplication Completed (`feat/sdk-platform-overhaul`):**
+> - `axiomasoft/erp-sdk` final SHA: `566fd3b2f120630af99c66054b5a91832f04d136` (Stage 1 extracted universal `authz`, `org/pii_vault`, `render`, `schema-gen`, `studio`; Stage 7 confirmed 0 breaking changes for `airesto`/`airesto-sdk`).
+> - **Total physically deleted from 11 target `aifina` crates:** `152,596` → `76,272` `src/` LOC (`git diff --numstat 92833322..HEAD`: `+1,845 / -78,143`, net **`-76,298` LOC**).
+> - Zero fake `pub use aifina_sdk_* as sdk_*;` re-exports remain in `aifina/crates/`.
+> - **Summary per crate:** `authz` (`-1,389`), `org` (`-3,164`), `render` (`-2,679`), `schema-gen` (`-2,249`), `studio` (`-6,407`), `assets` (`-2,236`), `analytics` (`-5,551`), `treasury` (`-8,853`), `tax` (`-7,453`), `ledger` (`-34,842`), `docs` (`-1,475`).
+>
 > Baseline `origin/main` SHAs captured at Section 0 start:
 > - `axiomasoft/erp-sdk`: `96b3dfade4f550abc475748fdf01e7e0c582e63c`
 > - `axiomasoft/aifina-sdk`: `fc1adb70d93bf3b885bfe82588930d4fafab7ea0`

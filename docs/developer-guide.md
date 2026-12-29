@@ -2,6 +2,8 @@
 
 This guide covers building, testing, extending, replacing, and sandboxing applied ERP modules on top of **`erp-sdk` (Layer 1)** and **`aifina-sdk` (Layer 2)** running inside the **`aifina` (Layer 3)** Dual-DB host runtime.
 
+The pure applied engines powering `aifina` itself now live directly in `aifina-sdk` (zero duplicate mini-versions, zero DB/HTTP/Tokio): `aifina-sdk-ledger`, `aifina-sdk-accounting` (assets + lease discounting), `aifina-sdk-documents`, `aifina-sdk-treasury`, `aifina-sdk-tax-core`, and `aifina-sdk-reporting`.
+
 Every type, method, route, slot, and event topic below matches the actual API surface in this repository.
 
 ---
