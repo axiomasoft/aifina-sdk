@@ -59,13 +59,13 @@ undocumented_unsafe_blocks = "deny"
 # Pinned Dependencies (`default-features = false`; zero DB/PG/Axum/Tokio)
 # -----------------------------------------------------------------------------
 [workspace.dependencies]
-erp-sdk-core          = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "5f9437b65a583fb82c5362cd9f6f9d2130cb0855", default-features = false }
-erp-sdk-ports         = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "5f9437b65a583fb82c5362cd9f6f9d2130cb0855", default-features = false }
-erp-sdk-authz         = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "5f9437b65a583fb82c5362cd9f6f9d2130cb0855", default-features = false }
-erp-sdk-runtime       = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "5f9437b65a583fb82c5362cd9f6f9d2130cb0855", default-features = false }
-erp-sdk-metadata      = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "5f9437b65a583fb82c5362cd9f6f9d2130cb0855", default-features = false }
-erp-sdk-workflow      = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "5f9437b65a583fb82c5362cd9f6f9d2130cb0855", default-features = false }
-erp-sdk-content-watch = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "5f9437b65a583fb82c5362cd9f6f9d2130cb0855", default-features = false }
+erp-sdk-core          = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-ports         = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-authz         = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-runtime       = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-metadata      = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-workflow      = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
+erp-sdk-content-watch = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "566fd3b2f120630af99c66054b5a91832f04d136", default-features = false }
 
 aifina-sdk-contracts  = { path = "crates/contracts", default-features = false }
 aifina-sdk-metadata   = { path = "crates/metadata", default-features = false }

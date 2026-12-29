@@ -566,7 +566,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "erp-sdk-authz"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=5f9437b65a583fb82c5362cd9f6f9d2130cb0855#5f9437b65a583fb82c5362cd9f6f9d2130cb0855"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=566fd3b2f120630af99c66054b5a91832f04d136#566fd3b2f120630af99c66054b5a91832f04d136"
 dependencies = [
  "aho-corasick",
  "base64",
@@ -583,7 +583,7 @@ dependencies = [
 [[package]]
 name = "erp-sdk-content-watch"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=5f9437b65a583fb82c5362cd9f6f9d2130cb0855#5f9437b65a583fb82c5362cd9f6f9d2130cb0855"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=566fd3b2f120630af99c66054b5a91832f04d136#566fd3b2f120630af99c66054b5a91832f04d136"
 dependencies = [
  "erp-sdk-core",
  "serde",
@@ -593,7 +593,7 @@ dependencies = [
 [[package]]
 name = "erp-sdk-core"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=5f9437b65a583fb82c5362cd9f6f9d2130cb0855#5f9437b65a583fb82c5362cd9f6f9d2130cb0855"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=566fd3b2f120630af99c66054b5a91832f04d136#566fd3b2f120630af99c66054b5a91832f04d136"
 dependencies = [
  "base64",
  "getrandom",
@@ -611,7 +611,7 @@ dependencies = [
 [[package]]
 name = "erp-sdk-metadata"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=5f9437b65a583fb82c5362cd9f6f9d2130cb0855#5f9437b65a583fb82c5362cd9f6f9d2130cb0855"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=566fd3b2f120630af99c66054b5a91832f04d136#566fd3b2f120630af99c66054b5a91832f04d136"
 dependencies = [
  "erp-sdk-core",
  "serde",
@@ -622,7 +622,7 @@ dependencies = [
 [[package]]
 name = "erp-sdk-ports"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=5f9437b65a583fb82c5362cd9f6f9d2130cb0855#5f9437b65a583fb82c5362cd9f6f9d2130cb0855"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=566fd3b2f120630af99c66054b5a91832f04d136#566fd3b2f120630af99c66054b5a91832f04d136"
 dependencies = [
  "erp-sdk-core",
  "hex",
@@ -636,7 +636,7 @@ dependencies = [
 [[package]]
 name = "erp-sdk-runtime"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=5f9437b65a583fb82c5362cd9f6f9d2130cb0855#5f9437b65a583fb82c5362cd9f6f9d2130cb0855"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=566fd3b2f120630af99c66054b5a91832f04d136#566fd3b2f120630af99c66054b5a91832f04d136"
 dependencies = [
  "erp-sdk-authz",
  "erp-sdk-core",
@@ -653,7 +653,7 @@ dependencies = [
 [[package]]
 name = "erp-sdk-workflow"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=5f9437b65a583fb82c5362cd9f6f9d2130cb0855#5f9437b65a583fb82c5362cd9f6f9d2130cb0855"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=566fd3b2f120630af99c66054b5a91832f04d136#566fd3b2f120630af99c66054b5a91832f04d136"
 dependencies = [
  "erp-sdk-core",
  "erp-sdk-metadata",
