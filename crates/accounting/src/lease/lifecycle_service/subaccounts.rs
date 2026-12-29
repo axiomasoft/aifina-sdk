@@ -115,7 +115,8 @@ impl Lease {
 impl LeaseTransition {
     /// Preserve the supplier payable and tax register. Only the statutory
     /// liability is decomposed into gross, unearned interest and future VAT.
-    pub(crate) fn allocate_liability(
+    /// Allocates liability subaccount balances across gross, discount, and VAT lines.
+    pub fn allocate_liability(
         &mut self,
         old: Option<&Lease>,
         split: bool,
