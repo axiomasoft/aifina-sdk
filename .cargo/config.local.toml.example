@@ -1,0 +1,10 @@
+# Optional local multi-repo override for lockstep development.
+# Copy to `.cargo/config.local.toml` (gitignored); Cargo includes it automatically.
+#
+# [patch."https://github.com/axiomasoft/erp-sdk.git"]
+# erp-sdk-core     = { path = "../erp-sdk/kernel/core" }
+# erp-sdk-ports    = { path = "../erp-sdk/kernel/ports" }
+# erp-sdk-authz    = { path = "../erp-sdk/kernel/authz" }
+# erp-sdk-runtime  = { path = "../erp-sdk/kernel/runtime" }
+# erp-sdk-metadata = { path = "../erp-sdk/platform/metadata" }
+# erp-sdk-workflow = { path = "../erp-sdk/platform/workflow" }

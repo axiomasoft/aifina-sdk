@@ -9,8 +9,10 @@
 pub mod assets;
 pub mod coa;
 pub mod fx;
+pub mod opening;
 pub mod period_close;
 pub mod posting;
+pub mod settlement;
 
 pub use assets::{
     AssetDepreciationEntry, AssetDepreciationMethod, AssetScheduleInput, FIXED_SCALE_18,
@@ -21,10 +23,16 @@ pub use coa::{
     canonical_dimension_digest_hex,
 };
 pub use fx::{FxConversionResult, FxRevaluationEntry, convert_currency, revalue_monetary_balance};
+pub use opening::{
+    AccountParityMismatch, OpeningBalanceItem, ThreeGateOpeningRecon, build_opening_balance_legs,
+};
 pub use period_close::{
-    PeriodCloseContext, PeriodClosePipeline, PeriodCloseStep, PeriodCloseStepReport,
+    FindingSeverity, PERIOD_LOCKED_THROUGH_SETTING_KEY, PeriodCloseContext, PeriodClosePipeline,
+    PeriodCloseReadinessReport, PeriodCloseStep, PeriodCloseStepReport, ReadinessFinding,
+    acknowledge_warning, evaluate_readiness,
 };
 pub use posting::{
     BalancedJournalDraft, JournalLineSpec, PostingTemplate, build_reversal_legs,
     validate_balanced_legs,
 };
+pub use settlement::{OpenItem, SettlementAllocation, allocate_fifo};

@@ -72,6 +72,22 @@ pub trait TaxCalculationPort: Send + Sync {
         ctx: &'a TenantCtx,
         as_of: BusinessDate,
     ) -> BoxFuture<'a, Result<TaxRegimeSnapshot, ProblemDetails>>;
+
+    /// Persists an effective-dated tax regime snapshot for `ctx.org_id`.
+    fn set_active_regime<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        regime: TaxRegimeSnapshot,
+    ) -> BoxFuture<'a, Result<TaxRegimeSnapshot, ProblemDetails>> {
+        let _ = (ctx, regime);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.tax.write_unsupported",
+                "this TaxCalculationPort backend does not implement set_active_regime",
+            )
+            .with_status(501))
+        })
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -156,6 +172,39 @@ pub trait TreasuryPort: Send + Sync {
         &'a self,
         ctx: &'a TenantCtx,
     ) -> BoxFuture<'a, Result<Vec<PaymentRequestRecord>, ProblemDetails>>;
+
+    /// Configures or updates a budget limit snapshot for `ctx.org_id`.
+    fn set_budget_limit<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        snapshot: BudgetLimitSnapshot,
+    ) -> BoxFuture<'a, Result<BudgetLimitSnapshot, ProblemDetails>> {
+        let _ = (ctx, snapshot);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.treasury.write_unsupported",
+                "this TreasuryPort backend does not implement set_budget_limit",
+            )
+            .with_status(501))
+        })
+    }
+
+    /// Transitions a payment request status (e.g. `"draft" -> "approved" -> "paid"`).
+    fn transition_payment_request<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        id: &'a PaymentRequestId,
+        next_status: &'a str,
+    ) -> BoxFuture<'a, Result<PaymentRequestRecord, ProblemDetails>> {
+        let _ = (ctx, id, next_status);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.treasury.write_unsupported",
+                "this TreasuryPort backend does not implement transition_payment_request",
+            )
+            .with_status(501))
+        })
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -196,6 +245,22 @@ pub trait AssetDirectoryPort: Send + Sync {
         &'a self,
         ctx: &'a TenantCtx,
     ) -> BoxFuture<'a, Result<Vec<AssetRecord>, ProblemDetails>>;
+
+    /// Creates or updates a fixed/intangible asset record in `ctx.org_id`.
+    fn upsert_asset<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        asset: AssetRecord,
+    ) -> BoxFuture<'a, Result<AssetRecord, ProblemDetails>> {
+        let _ = (ctx, asset);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.assets.write_unsupported",
+                "this AssetDirectoryPort backend does not implement upsert_asset",
+            )
+            .with_status(501))
+        })
+    }
 }
 
 // -----------------------------------------------------------------------------

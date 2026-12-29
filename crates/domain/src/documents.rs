@@ -139,4 +139,21 @@ pub trait DocumentStorePort: Send + Sync {
         ctx: &'a TenantCtx,
         source_id: &'a DocumentId,
     ) -> BoxFuture<'a, Result<Vec<DocumentLinkRecord>, ProblemDetails>>;
+
+    /// Archives/deletes an unposted draft document, enforcing `DeleteBehavior::Restrict`
+    /// (`409 aifina.document.referenced` when posted or referenced by links/derivations).
+    fn archive_draft<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        id: &'a DocumentId,
+    ) -> BoxFuture<'a, Result<(), ProblemDetails>> {
+        let _ = (ctx, id);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.document.archive_unsupported",
+                "this DocumentStorePort backend does not implement archive_draft",
+            )
+            .with_status(501))
+        })
+    }
 }

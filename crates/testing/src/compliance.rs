@@ -7,25 +7,40 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aifina_sdk_domain::ids::CatalogEntryId;
+use aifina_sdk_domain::ids::{AccountId, ItemSkuId, WarehouseId};
 use aifina_sdk_domain::{
-    AccumulationBalanceQuery, AccumulationRegisterPort, AccumulationTurnoverQuery,
-    CalculationRegisterPort, CalculationRegisterRecord, CatalogEntry, CatalogQuery,
-    CustomCatalogPort, DocumentDerivationLink, DocumentDerivationPort, DocumentDraft,
-    DocumentStorePort, DomainTxManagerPort, InfoRegisterPort, InfoRegisterQuery,
-    JournalPostRequest, LedgerPostingPort, OutboxPublisherPort, PostingTransaction,
-    SettingsStorePort,
+    AccountKind, AccountPlanPort, AccountRecord, AccumulationBalanceQuery,
+    AccumulationRegisterPort, AccumulationTurnoverQuery, CalculationRegisterPort,
+    CalculationRegisterRecord, CatalogEntry, CatalogQuery, ContractRecord, CurrencyRatePort,
+    CurrencyRateRecord, CustomCatalogPort, DirectionRecord, DocumentDerivationLink,
+    DocumentDerivationPort, DocumentDraft, DocumentStorePort, DomainTxManagerPort,
+    InfoRegisterPort, InfoRegisterQuery, JournalPostRequest, LedgerPostingPort, OrgDirectoryPort,
+    OrgRecord, OutboxPublisherPort, PartyDirectoryPort, PartyKind, PartyRecord,
+    PostingTransaction, PrintFormPort, PrintRenderRequest, ReportCellValue, ReportQueryPort,
+    ReportQueryRequest, SettingsStorePort, StockCatalogPort, StockItemRecord, WarehouseRecord,
 };
+use aifina_sdk_metadata::PrintOutputFormat;
 use aifina_sdk_workflow::{
     AccumulationDelta, DocumentStatus, InfoRegisterWrite, LedgerLeg, PostingSide, RegisterSign,
 };
 use erp_sdk_core::{
     BusinessDate, CurrencyCode, DocumentId, EventEnvelope, EventId, EventKind, EventMetadata,
-    Money, PageRequest, ProblemDetails, QtyMicro, TenantCtx,
+    Money, PageRequest, PartyId, ProblemDetails, QtyMicro, RationalRate, TenantCtx,
 };
 use serde_json::json;
 
 /// Complete bundle of writable/queryable domain ports verified by [`run_domain_ports_compliance_suite`].
 pub struct ComplianceSuitePorts {
+    /// Organization & direction directory port.
+    pub orgs: Arc<dyn OrgDirectoryPort>,
+    /// Counterparty & contracts directory port.
+    pub parties: Arc<dyn PartyDirectoryPort>,
+    /// Stock items & warehouses catalog port.
+    pub stock: Arc<dyn StockCatalogPort>,
+    /// Chart of accounts port.
+    pub accounts: Arc<dyn AccountPlanPort>,
+    /// Effective-dated currency rates port.
+    pub currency_rates: Arc<dyn CurrencyRatePort>,
     /// Custom catalog port (CRUD + hierarchy + owner queries).
     pub custom_catalogs: Arc<dyn CustomCatalogPort>,
     /// Document store port.
@@ -46,6 +61,10 @@ pub struct ComplianceSuitePorts {
     pub outbox: Arc<dyn OutboxPublisherPort>,
     /// Atomic transaction manager port (`DomainTx` / `PostingTransaction`).
     pub tx_manager: Arc<dyn DomainTxManagerPort>,
+    /// Analytical report execution port.
+    pub reports: Arc<dyn ReportQueryPort>,
+    /// Printable form rendering port.
+    pub print_forms: Arc<dyn PrintFormPort>,
     /// Tenant/Organization A context.
     pub ctx_org_a: TenantCtx,
     /// Distinct Tenant/Organization B context (must never read or mutate Org A rows).
@@ -77,6 +96,149 @@ pub async fn run_domain_ports_compliance_suite(
     let d1 = BusinessDate::new(2026, 3, 1).map_err(|e| err(e.to_string()))?;
     let d2 = BusinessDate::new(2026, 3, 15).map_err(|e| err(e.to_string()))?;
     let d3 = BusinessDate::new(2026, 3, 20).map_err(|e| err(e.to_string()))?;
+
+    // 0. Org profile, directions, parties, contracts, stock items, warehouses, CoA & FX rates.
+    p.orgs
+        .upsert_org(
+            a,
+            OrgRecord {
+                org_id: a.org_id.clone(),
+                name: "Alpha Corp".to_owned(),
+                base_currency: CurrencyCode::USD,
+                parent_org_id: None,
+                active: true,
+                tax_code: Some("100200300".to_owned()),
+                legal_address: Some("1 Main St".to_owned()),
+                tax_regime_code: Some("standard_vat".to_owned()),
+                accounting_policy: BTreeMap::new(),
+                bank_accounts: vec![],
+                signers: vec![],
+                version: 0,
+                is_demo: false,
+            },
+        )
+        .await?;
+    check(
+        p.orgs.get_org(a, &a.org_id).await?.is_some_and(|o| o.name == "Alpha Corp"),
+        "org upsert/get roundtrip failed",
+    )?;
+    p.orgs
+        .upsert_direction(
+            a,
+            DirectionRecord {
+                direction_id: "dir_hq".to_owned(),
+                title: "Headquarters".to_owned(),
+                active: true,
+            },
+        )
+        .await?;
+    check(
+        p.orgs.list_directions(b).await?.is_empty(),
+        "tenant isolation failed on org directions",
+    )?;
+    let party_id = PartyId::from_parts(1_700_000_000_000, 0, 50);
+    p.parties
+        .upsert_party(
+            a,
+            PartyRecord {
+                party_id: party_id.clone(),
+                kind: PartyKind::Organization,
+                name: "Beta Supplier".to_owned(),
+                tax_code: Some("999888777".to_owned()),
+                default_currency: CurrencyCode::USD,
+                active: true,
+            },
+        )
+        .await?;
+    check(
+        p.parties.get_party(b, &party_id).await?.is_none(),
+        "tenant isolation failed on parties",
+    )?;
+    let contract_id = aifina_sdk_domain::ids::ContractId::from_parts(1_700_000_000_000, 0, 51);
+    p.parties
+        .upsert_contract(
+            a,
+            ContractRecord {
+                contract_id,
+                party_id: party_id.clone(),
+                number: "CNT-01".to_owned(),
+                title: "Supply Agreement".to_owned(),
+                currency: CurrencyCode::USD,
+                valid_from: d1,
+                credit_limit: None,
+                version: 1,
+            },
+        )
+        .await?;
+    check(
+        p.parties.list_contracts(a, &party_id).await?.len() == 1,
+        "contract list failed",
+    )?;
+    let item_id = ItemSkuId::from_parts(1_700_000_000_000, 0, 60);
+    p.stock
+        .upsert_item(
+            a,
+            StockItemRecord {
+                item_id: item_id.clone(),
+                sku: "SKU-LAP".to_owned(),
+                title: "Laptop".to_owned(),
+                uom: "pcs".to_owned(),
+                is_stocked: true,
+                default_account_code: "41.01".to_owned(),
+            },
+        )
+        .await?;
+    let wh_id = WarehouseId::from_parts(1_700_000_000_000, 0, 61);
+    p.stock
+        .upsert_warehouse(
+            a,
+            WarehouseRecord {
+                warehouse_id: wh_id,
+                code: "WH-MAIN".to_owned(),
+                title: "Main Warehouse".to_owned(),
+                active: true,
+            },
+        )
+        .await?;
+    check(
+        p.stock.get_item(b, &item_id).await?.is_none(),
+        "tenant isolation failed on stock items",
+    )?;
+    p.accounts
+        .upsert_account(
+            a,
+            AccountRecord {
+                account_id: AccountId::from_parts(1_700_000_000_000, 0, 70),
+                code: "41.01".to_owned(),
+                title: "Merchandise".to_owned(),
+                kind: AccountKind::Asset,
+                dimension_keys: vec![],
+                postable: true,
+            },
+        )
+        .await?;
+    check(
+        p.accounts.find_by_code(a, "41.01").await?.is_some(),
+        "account upsert/find_by_code failed",
+    )?;
+    p.currency_rates
+        .set_rate(
+            a,
+            CurrencyRateRecord {
+                base_currency: CurrencyCode::EUR,
+                quote_currency: CurrencyCode::USD,
+                effective_date: d1,
+                rate: RationalRate::new(110, 100).map_err(|e| err(e.to_string()))?,
+            },
+        )
+        .await?;
+    check(
+        p.currency_rates
+            .get_rate_on(a, CurrencyCode::EUR, CurrencyCode::USD, d2)
+            .await?
+            .is_some(),
+        "currency rate set/get failed",
+    )?;
 
     // 1. Custom catalog: hierarchy + owner + tenant isolation.
     let root_id = CatalogEntryId::from_parts(1_700_000_000_000, 0, 101);
@@ -563,6 +725,79 @@ pub async fn run_domain_ports_compliance_suite(
             .minor
             == 0,
         "atomic rollback FAILED: GL entry survived failed PostingTransaction",
+    )?;
+
+    // 10. Journal listing, OSV & Account Card reports, Print form 404/200, and archive_draft guard.
+    check(
+        !p.ledger.list_journal_entries(a, d1, d3, None).await?.is_empty(),
+        "list_journal_entries returned empty for Org A",
+    )?;
+    let osv = p
+        .reports
+        .run_report(
+            a,
+            ReportQueryRequest {
+                report_key: "standard.osv".to_owned(),
+                from_date: d1,
+                to_date: d3,
+                filters: BTreeMap::from([("currency".to_owned(), json!("USD"))]),
+            },
+        )
+        .await?;
+    check(
+        osv.totals.get("isBalanced") == Some(&ReportCellValue::Bool(true)),
+        "standard.osv report must report isBalanced == true",
+    )?;
+    let missing_print = p
+        .print_forms
+        .render_document(
+            a,
+            PrintRenderRequest {
+                template_key: "standard.doc_pdf".to_owned(),
+                document_id: DocumentId::from_parts(1_700_000_000_000, 0, 9999),
+                format: PrintOutputFormat::PdfA2u,
+                params: BTreeMap::new(),
+            },
+        )
+        .await;
+    check(
+        missing_print.is_err(),
+        "print_forms must fail when document does not exist",
+    )?;
+    let temp_draft = p
+        .documents
+        .save_draft(
+            a,
+            DocumentDraft {
+                id: None,
+                doc_kind: "comp.temp".to_owned(),
+                economic_date: d2,
+                party_id: None,
+                currency: CurrencyCode::USD,
+                total: Money::new(1000, CurrencyCode::USD).map_err(|e| err(e.to_string()))?,
+                required_capability: None,
+                header: json!({}),
+                lines: vec![],
+            },
+        )
+        .await?;
+    let receipt = p
+        .print_forms
+        .render_document(
+            a,
+            PrintRenderRequest {
+                template_key: "standard.doc_pdf".to_owned(),
+                document_id: temp_draft.id.clone(),
+                format: PrintOutputFormat::PdfA2u,
+                params: BTreeMap::new(),
+            },
+        )
+        .await?;
+    check(!receipt.sha256_hex.is_empty(), "print sha256_hex empty")?;
+    p.documents.archive_draft(a, &temp_draft.id).await?;
+    check(
+        p.documents.get_document(a, &temp_draft.id).await?.is_none(),
+        "archive_draft failed to remove unreferenced draft",
     )?;
 
     Ok(())

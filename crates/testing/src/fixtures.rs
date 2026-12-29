@@ -221,6 +221,14 @@ pub fn seed_standard_erp_world(host: &crate::harness::TestHost, ctx: &TenantCtx)
             base_currency: CurrencyCode::RUB,
             parent_org_id: None,
             active: true,
+            tax_code: None,
+            legal_address: None,
+            tax_regime_code: None,
+            accounting_policy: Default::default(),
+            bank_accounts: Vec::new(),
+            signers: Vec::new(),
+            version: 1,
+            is_demo: false,
         },
     );
     host.orgs.seed_direction(

@@ -149,9 +149,11 @@ dependencies = [
 name = "aifina-sdk-reporting"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "aifina-sdk-domain",
+ "base64 0.23.1",
  "erp-sdk-core",
  "erp-sdk-metadata",
+ "erp-sdk-workflow",
  "hmac",
  "serde",
  "serde_json",
@@ -176,6 +178,7 @@ dependencies = [
  "aifina-sdk",
  "aifina-sdk-domain",
  "aifina-sdk-metadata",
+ "aifina-sdk-reporting",
  "aifina-sdk-workflow",
  "erp-sdk-authz",
  "erp-sdk-core",
@@ -204,6 +207,7 @@ dependencies = [
 name = "aifina-sdk-workflow"
 version = "0.1.0"
 dependencies = [
+ "aifina-sdk-documents",
  "aifina-sdk-domain",
  "erp-sdk-core",
  "erp-sdk-metadata",
@@ -212,6 +216,39 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "axioma-paritone-core"
+version = "0.1.0"
+source = "git+https://github.com/axiomasoft/paritone.git?rev=dde09b7ff0c91d93f4ac2c8d8bbe717af7789658#dde09b7ff0c91d93f4ac2c8d8bbe717af7789658"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "hex",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_json_canonicalizer",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "axioma-tenant-core"
+version = "0.1.0"
+source = "git+https://github.com/axiomasoft/tenant.git?rev=6f29e3f6d51c0c31b6046cedb8321281c1f30f25#6f29e3f6d51c0c31b6046cedb8321281c1f30f25"
+dependencies = [
+ "axioma-paritone-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "base64"
@@ -241,6 +278,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
 name = "cpufeatures"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -268,14 +311,62 @@ dependencies = [
 ]
 
 [[package]]
+name = "curve25519-dalek"
+version = "5.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c9d0676e79dd3ef3a892be92b0f85c903a7a26b8ddd51f6af3eee884bfcdb57"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "curve25519-dalek-derive",
+ "digest",
+ "fiat-crypto",
+ "rustc_version",
+ "subtle",
+]
+
+[[package]]
+name = "curve25519-dalek-derive"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer",
+ "const-oid",
  "crypto-common",
  "ctutils",
+]
+
+[[package]]
+name = "ed25519"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
+dependencies = [
+ "signature",
+]
+
+[[package]]
+name = "ed25519-dalek"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
+dependencies = [
+ "curve25519-dalek",
+ "ed25519",
+ "sha2",
+ "subtle",
 ]
 
 [[package]]
@@ -287,10 +378,10 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "erp-sdk-authz"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=71194c2cf7d69b6c20eb7b4ebb050790a3e800d5#71194c2cf7d69b6c20eb7b4ebb050790a3e800d5"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=a9cd98fd8a2fd104304dc08a559923300b9d9021#a9cd98fd8a2fd104304dc08a559923300b9d9021"
 dependencies = [
  "aho-corasick",
- "base64",
+ "base64 0.23.1",
  "erp-sdk-core",
  "erp-sdk-ports",
  "hex",
@@ -304,9 +395,10 @@ dependencies = [
 [[package]]
 name = "erp-sdk-core"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=71194c2cf7d69b6c20eb7b4ebb050790a3e800d5#71194c2cf7d69b6c20eb7b4ebb050790a3e800d5"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=a9cd98fd8a2fd104304dc08a559923300b9d9021#a9cd98fd8a2fd104304dc08a559923300b9d9021"
 dependencies = [
- "base64",
+ "axioma-tenant-core",
+ "base64 0.23.1",
  "getrandom",
  "hex",
  "jiff",
@@ -322,7 +414,7 @@ dependencies = [
 [[package]]
 name = "erp-sdk-metadata"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=71194c2cf7d69b6c20eb7b4ebb050790a3e800d5#71194c2cf7d69b6c20eb7b4ebb050790a3e800d5"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=a9cd98fd8a2fd104304dc08a559923300b9d9021#a9cd98fd8a2fd104304dc08a559923300b9d9021"
 dependencies = [
  "erp-sdk-core",
  "serde",
@@ -333,7 +425,7 @@ dependencies = [
 [[package]]
 name = "erp-sdk-ports"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=71194c2cf7d69b6c20eb7b4ebb050790a3e800d5#71194c2cf7d69b6c20eb7b4ebb050790a3e800d5"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=a9cd98fd8a2fd104304dc08a559923300b9d9021#a9cd98fd8a2fd104304dc08a559923300b9d9021"
 dependencies = [
  "erp-sdk-core",
  "hex",
@@ -347,7 +439,7 @@ dependencies = [
 [[package]]
 name = "erp-sdk-runtime"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=71194c2cf7d69b6c20eb7b4ebb050790a3e800d5#71194c2cf7d69b6c20eb7b4ebb050790a3e800d5"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=a9cd98fd8a2fd104304dc08a559923300b9d9021#a9cd98fd8a2fd104304dc08a559923300b9d9021"
 dependencies = [
  "erp-sdk-authz",
  "erp-sdk-core",
@@ -364,7 +456,7 @@ dependencies = [
 [[package]]
 name = "erp-sdk-workflow"
 version = "0.2.0"
-source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=71194c2cf7d69b6c20eb7b4ebb050790a3e800d5#71194c2cf7d69b6c20eb7b4ebb050790a3e800d5"
+source = "git+https://github.com/axiomasoft/erp-sdk.git?rev=a9cd98fd8a2fd104304dc08a559923300b9d9021#a9cd98fd8a2fd104304dc08a559923300b9d9021"
 dependencies = [
  "erp-sdk-core",
  "erp-sdk-metadata",
@@ -373,6 +465,12 @@ dependencies = [
  "serde_json",
  "thiserror",
 ]
+
+[[package]]
+name = "fiat-crypto"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "foldhash"
@@ -565,6 +663,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "rustc_version"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
+dependencies = [
+ "semver",
+]
+
+[[package]]
 name = "ryu-js"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -646,6 +753,18 @@ dependencies = [
  "cpufeatures",
  "digest",
 ]
+
+[[package]]
+name = "signature"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
+
+[[package]]
+name = "subtle"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "syn"

@@ -56,12 +56,12 @@ undocumented_unsafe_blocks = "deny"
 # Pinned Dependencies (`default-features = false`; zero DB/PG/Axum/Tokio)
 # -----------------------------------------------------------------------------
 [workspace.dependencies]
-erp-sdk-core     = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
-erp-sdk-ports    = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
-erp-sdk-authz    = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
-erp-sdk-runtime  = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
-erp-sdk-metadata = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
-erp-sdk-workflow = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "71194c2cf7d69b6c20eb7b4ebb050790a3e800d5", default-features = false }
+erp-sdk-core     = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "a9cd98fd8a2fd104304dc08a559923300b9d9021", default-features = false }
+erp-sdk-ports    = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "a9cd98fd8a2fd104304dc08a559923300b9d9021", default-features = false }
+erp-sdk-authz    = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "a9cd98fd8a2fd104304dc08a559923300b9d9021", default-features = false }
+erp-sdk-runtime  = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "a9cd98fd8a2fd104304dc08a559923300b9d9021", default-features = false }
+erp-sdk-metadata = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "a9cd98fd8a2fd104304dc08a559923300b9d9021", default-features = false }
+erp-sdk-workflow = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "a9cd98fd8a2fd104304dc08a559923300b9d9021", default-features = false }
 
 aifina-sdk-contracts  = { path = "crates/contracts", default-features = false }
 aifina-sdk-metadata   = { path = "crates/metadata", default-features = false }

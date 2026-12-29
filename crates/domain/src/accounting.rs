@@ -56,6 +56,23 @@ pub struct TrialBalanceRow {
     pub net_balance: Money,
 }
 
+/// Committed journal entry header and legs returned for account cards, general ledger, and drilldown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalEntrySummary {
+    /// Journal entry identifier (`jrn_...`).
+    pub journal_entry_id: JournalEntryId,
+    /// Originating business document identifier.
+    pub source_document_id: DocumentId,
+    /// Economic posting date.
+    pub economic_date: BusinessDate,
+    /// Optional original journal entry ID if this entry is a reversal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reversal_of: Option<JournalEntryId>,
+    /// Committed balanced legs.
+    pub legs: Vec<LedgerLeg>,
+}
+
 /// General ledger posting and balance query port.
 pub trait LedgerPostingPort: Send + Sync {
     /// Atomically validates double-entry balance and commits `request`.
@@ -90,6 +107,24 @@ pub trait LedgerPostingPort: Send + Sync {
         currency: CurrencyCode,
         as_of: BusinessDate,
     ) -> BoxFuture<'a, Result<Money, ProblemDetails>>;
+
+    /// Lists committed journal entries in `[from_date, to_date]`, optionally filtered by `account_code`.
+    fn list_journal_entries<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        from_date: BusinessDate,
+        to_date: BusinessDate,
+        account_code: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<JournalEntrySummary>, ProblemDetails>> {
+        let _ = (ctx, from_date, to_date, account_code);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.ledger.list_unsupported",
+                "this LedgerPostingPort backend does not implement list_journal_entries",
+            )
+            .with_status(501))
+        })
+    }
 }
 
 /// Point-in-time balance query over an accumulation register.

@@ -17,6 +17,11 @@ fn compliance_suite_passes_on_in_memory_sandbox() -> Result<(), Box<dyn std::err
     let harness = TestHost::builder(snap_a).build_and_boot()?;
 
     let ports = ComplianceSuitePorts {
+        orgs: Arc::clone(&harness.orgs) as _,
+        parties: Arc::clone(&harness.parties) as _,
+        stock: Arc::clone(&harness.stock) as _,
+        accounts: Arc::clone(&harness.accounts) as _,
+        currency_rates: Arc::clone(&harness.currency_rates) as _,
         custom_catalogs: Arc::clone(&harness.custom_catalogs) as _,
         documents: Arc::clone(&harness.documents) as _,
         ledger: Arc::clone(&harness.ledger) as _,
@@ -27,6 +32,8 @@ fn compliance_suite_passes_on_in_memory_sandbox() -> Result<(), Box<dyn std::err
         derivations: Arc::clone(&harness.derivations) as _,
         outbox: Arc::clone(&harness.outbox_publisher) as _,
         tx_manager: Arc::clone(&harness.tx_manager) as _,
+        reports: Arc::clone(&harness.reports) as _,
+        print_forms: Arc::clone(&harness.print_forms) as _,
         ctx_org_a: ctx_a,
         ctx_org_b: ctx_b,
     };

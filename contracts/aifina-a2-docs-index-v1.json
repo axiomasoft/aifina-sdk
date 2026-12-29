@@ -174,7 +174,7 @@
       },
       "schemaRef": {
         "path": "contracts/sales-order-v1.contract.json",
-        "sha256": "60cab5034590a2b50ea9028a0d500543dba85505ccbb3865fef2d21385a0fc86"
+        "sha256": "9225ad89237da7e353f543add9588287afde871e389ae390b3b8e1323bb5ee0f"
       },
       "exampleRef": {
         "gitRev": "b0fef2880506e26dcb237da82fdcc443fcde9b71",
@@ -220,7 +220,7 @@
       },
       "schemaRef": {
         "path": "contracts/sales-order-v1.contract.json",
-        "sha256": "60cab5034590a2b50ea9028a0d500543dba85505ccbb3865fef2d21385a0fc86"
+        "sha256": "9225ad89237da7e353f543add9588287afde871e389ae390b3b8e1323bb5ee0f"
       },
       "exampleRef": {
         "gitRev": "455fb1e0a33e6ef9c99574444cbfaa47f9718092",
@@ -266,7 +266,7 @@
       },
       "schemaRef": {
         "path": "contracts/sales-order-v1.contract.json",
-        "sha256": "60cab5034590a2b50ea9028a0d500543dba85505ccbb3865fef2d21385a0fc86"
+        "sha256": "9225ad89237da7e353f543add9588287afde871e389ae390b3b8e1323bb5ee0f"
       },
       "exampleRef": {
         "gitRev": "455fb1e0a33e6ef9c99574444cbfaa47f9718092",

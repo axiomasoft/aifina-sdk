@@ -359,6 +359,130 @@ fn invalid(msg: impl Into<String>) -> ProblemDetails {
     ProblemDetails::from_code("aifina.treasury.invalid", msg.into()).with_status(422)
 }
 
+/// Multi-code, multi-period budget limit pool built over [`BddsBudgetGuard`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetLimitPool {
+    guards: std::collections::BTreeMap<(String, String), BddsBudgetGuard>,
+}
+
+impl BudgetLimitPool {
+    /// Creates an empty pool.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers or replaces a budget guard for `(budget_code, period)`.
+    pub fn set_guard(&mut self, period: impl Into<String>, guard: BddsBudgetGuard) {
+        self.guards
+            .insert((guard.budget_code.clone(), period.into()), guard);
+    }
+
+    /// Returns a read-only reference to the guard for `(budget_code, period)`.
+    #[must_use]
+    pub fn get(&self, budget_code: &str, period: &str) -> Option<&BddsBudgetGuard> {
+        self.guards
+            .get(&(budget_code.to_owned(), period.to_owned()))
+    }
+
+    /// Reserves `amount` against `(budget_code, period)`, returning `404` if missing.
+    pub fn reserve_for(
+        &mut self,
+        budget_code: &str,
+        period: &str,
+        amount: Money,
+    ) -> Result<BudgetReservationOutcome, ProblemDetails> {
+        let guard = self
+            .guards
+            .get_mut(&(budget_code.to_owned(), period.to_owned()))
+            .ok_or_else(|| {
+                ProblemDetails::from_code(
+                    "aifina.treasury.budget_not_found",
+                    format!("budget line `{budget_code}` for period `{period}` not found"),
+                )
+                .with_status(404)
+            })?;
+        guard.reserve(amount)
+    }
+
+    /// Releases a previously reserved amount against `(budget_code, period)`.
+    pub fn release_for(
+        &mut self,
+        budget_code: &str,
+        period: &str,
+        amount: Money,
+    ) -> Result<(), ProblemDetails> {
+        let guard = self
+            .guards
+            .get_mut(&(budget_code.to_owned(), period.to_owned()))
+            .ok_or_else(|| {
+                ProblemDetails::from_code(
+                    "aifina.treasury.budget_not_found",
+                    format!("budget line `{budget_code}` for period `{period}` not found"),
+                )
+                .with_status(404)
+            })?;
+        guard.release(amount)
+    }
+
+    /// Moves a settled amount from `reserved` to `consumed` for `(budget_code, period)`.
+    pub fn consume_for(
+        &mut self,
+        budget_code: &str,
+        period: &str,
+        amount: Money,
+    ) -> Result<(), ProblemDetails> {
+        let guard = self
+            .guards
+            .get_mut(&(budget_code.to_owned(), period.to_owned()))
+            .ok_or_else(|| {
+                ProblemDetails::from_code(
+                    "aifina.treasury.budget_not_found",
+                    format!("budget line `{budget_code}` for period `{period}` not found"),
+                )
+                .with_status(404)
+            })?;
+        guard.consume(amount)
+    }
+}
+
+/// Normalized incoming/outgoing bank statement line for categorization and matching.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BankStatementLine {
+    /// External bank transaction ID.
+    pub line_id: String,
+    /// Value date of the movement.
+    pub value_date: BusinessDate,
+    /// Signed amount (positive = inflow, negative = outflow).
+    pub amount: Money,
+    /// Counterparty name/description from bank feed.
+    pub purpose: String,
+    /// Whether the line is still pending settlement confirmation.
+    #[serde(default)]
+    pub pending_hold: bool,
+}
+
+/// Matches a bank statement line's absolute minor-unit amount to a subset of candidate open items.
+/// Returns `Some(indices)` when an exact match is found using [`BoundedSubsetSumMatcher`].
+#[must_use]
+pub fn match_statement_to_open_items(
+    line: &BankStatementLine,
+    open_item_amounts_minor: &[i64],
+    facts: &StatementRuleFacts,
+) -> (StatementCategory, Option<Vec<usize>>) {
+    let category = DefaultCategorizationEngine.categorize(line.pending_hold, facts);
+    let target = line.amount.minor.unsigned_abs();
+    let target_i64 = i64::try_from(target).ok().unwrap_or(0);
+    let matched = if matches!(category, StatementCategory::Settlement) && target_i64 > 0 {
+        BoundedSubsetSumMatcher::default().match_payout(open_item_amounts_minor, target_i64)
+    } else {
+        None
+    };
+    (category, matched)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
