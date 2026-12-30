@@ -197,7 +197,7 @@ impl TestActorBuilder {
     }
 }
 
-/// Seeds a ready-to-use 1C/ERP world into `host`:
+/// Seeds a ready-to-use ERP world into `host`:
 /// - Organization `"Northwind Trading"` (`RUB`) + direction `"wholesale"`
 /// - Counterparty `"Apex Supply LLC"` + contract `"CTR-2026-01"`
 /// - Warehouse `"WH-MAIN"` + item `"SKU-LAPTOP"`

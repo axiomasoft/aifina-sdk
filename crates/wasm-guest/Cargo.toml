@@ -1,0 +1,15 @@
+[package]
+name = "aifina-sdk-wasm-guest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Zero-dependency no_std, zero-float guest SDK for dynamic AiFina WASM plugins (aifina:sdk/plugin@1.0.0)"
+
+[dependencies]
+
+[lints]
+workspace = true

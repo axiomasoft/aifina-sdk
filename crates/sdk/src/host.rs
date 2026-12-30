@@ -1,5 +1,5 @@
 //! High-level AiFina host wrapper configuring built-in slots, nav groups, middlewares,
-//! 1C metadata/workflow registries, and typed DI facades for all domain & bridge ports.
+//! ERP metadata/workflow registries, and typed DI facades for all domain & bridge ports.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
@@ -129,7 +129,7 @@ impl Default for HostExtensionsState {
     }
 }
 
-/// Managed AiFina extension host wrapping [`ModuleHost`] with AiFina 1C-grade conventions.
+/// Managed AiFina extension host wrapping [`ModuleHost`] with AiFina ERP-grade conventions.
 pub struct AifinaHost {
     inner: ModuleHost,
     extensions: RwLock<HostExtensionsState>,
@@ -256,7 +256,7 @@ impl AifinaHostBuilder {
         self
     }
 
-    /// Adds a full [`BuiltAifinaModule`] registering both runtime handlers and 1C artifacts.
+    /// Adds a full [`BuiltAifinaModule`] registering both runtime handlers and ERP artifacts.
     #[must_use]
     pub fn with_aifina_module(mut self, module: Arc<BuiltAifinaModule>) -> Self {
         self.aifina_modules.push(module);
@@ -473,7 +473,7 @@ impl AifinaHost {
         self.inner.uninstall(module_id).await
     }
 
-    /// Returns a serializable snapshot of all registered 1C metadata, forms, reports, templates,
+    /// Returns a serializable snapshot of all registered ERP metadata, forms, reports, templates,
     /// scheduled jobs, and approval routes.
     #[must_use]
     pub fn metadata_snapshot(&self) -> AifinaMetadataSnapshot {
@@ -688,7 +688,7 @@ impl AifinaHost {
     }
 
     // -------------------------------------------------------------------------
-    // Typed 1C Domain Port Accessors
+    // Typed ERP Domain Port Accessors
     // -------------------------------------------------------------------------
 
     /// Resolves the organization directory port.
@@ -771,7 +771,7 @@ impl AifinaHost {
         self.inner.services().resolve::<dyn AssetDirectoryPort>()
     }
 
-    /// Resolves the SKD-style report query port.
+    /// Resolves the analytical report query port.
     #[must_use]
     pub fn reports(&self) -> Option<Arc<dyn ReportQueryPort>> {
         self.inner.services().resolve::<dyn ReportQueryPort>()

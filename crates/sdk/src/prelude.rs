@@ -12,8 +12,8 @@ pub use crate::taxonomy::{
     AifinaEntitlementSlot, AifinaNavGroup, AifinaPersona, AifinaSlot, aifina_problem,
 };
 pub use aifina_sdk_accounting::{
-    AccountKindSpec, AccountParityMismatch, AccountPlanEntry, AssetDepreciationEntry,
-    AssetDepreciationMethod, AssetScheduleInput, BalancedJournalDraft, ChartOfAccountsProfile,
+    AccountKindSpec, AccountParityMismatch, AccountPlanEntry, AssetDepreciationMethod,
+    AssetDepreciationPeriodEntry, AssetScheduleInput, BalancedJournalDraft, ChartOfAccountsProfile,
     DimensionTuple, FindingSeverity, FxConversionResult, FxRevaluationEntry, JournalLineSpec,
     LeaseCashFlow, OpenItem, OpeningBalanceItem, PERIOD_LOCKED_THROUGH_SETTING_KEY,
     PeriodCloseContext, PeriodClosePipeline, PeriodCloseReadinessReport, PeriodCloseStep,

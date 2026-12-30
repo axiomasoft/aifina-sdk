@@ -1,4 +1,4 @@
-//! End-to-end 1C-grade sandbox test verifying catalogs, documents, multi-leg postings,
+//! End-to-end ERP-grade sandbox test verifying catalogs, documents, multi-leg postings,
 //! BalanceGuard negative-stock rejection, bitemporal info slices, approvals, capability guards,
 //! print/report ports, and exact red-storno reversal with zero Postgres and zero `aifina` deps.
 

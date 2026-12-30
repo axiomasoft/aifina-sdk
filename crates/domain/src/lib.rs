@@ -11,6 +11,7 @@ pub mod ecosystem;
 pub mod extended;
 pub mod ids;
 pub mod operations;
+pub mod problem;
 
 pub use ecosystem::{
     AssistantContextProviderPort, ConsolidationHook, DataImportSourcePort, EcosystemSearchItem,

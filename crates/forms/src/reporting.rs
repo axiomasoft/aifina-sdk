@@ -1,4 +1,4 @@
-//! Fluent builders for SKD-style analytical reports and printable document templates.
+//! Fluent builders for analytical analytical reports and printable document templates.
 
 use erp_sdk_core::{AccessRequirement, ProblemDetails};
 use erp_sdk_metadata::reporting::{

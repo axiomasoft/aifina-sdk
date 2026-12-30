@@ -4,6 +4,13 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
 
+pub mod archive;
+pub mod handoff;
+pub mod model;
+pub mod ocr;
+pub mod posting;
+pub mod scaled_qty_price;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -364,8 +371,8 @@ impl DocumentHookPipeline {
     }
 }
 
-fn invalid(msg: impl Into<String>) -> ProblemDetails {
-    ProblemDetails::from_code("aifina.documents.invalid", msg.into()).with_status(422)
+fn invalid(msg: impl ToString) -> ProblemDetails {
+    ProblemDetails::from_code("aifina.validation.invalid_payload", msg.to_string()).with_status(400)
 }
 
 /// Monetary line input validated against document header total using checked arithmetic.

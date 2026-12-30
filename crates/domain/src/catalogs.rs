@@ -445,7 +445,7 @@ pub struct AccountRecord {
     pub title: String,
     /// Account kind.
     pub kind: AccountKind,
-    /// Required analytical dimension keys (subconto).
+    /// Required analytical dimension keys.
     pub dimension_keys: Vec<String>,
     /// Allows direct postings (`false` for summary/group accounts).
     pub postable: bool,

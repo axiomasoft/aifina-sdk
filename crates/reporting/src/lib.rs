@@ -1,11 +1,22 @@
 //! Pure analytical reporting schemas, HMAC-SHA256 JCS `DrilldownUri` codec, `WhatIfOverlay`
-//! contracts, and declarative `PrintTemplateContract` descriptors. Strictly zero DB/HTTP/Tokio.
+//! contracts, consolidation, query planner, rollup, disclosure controls, and real reporting engines.
+//! Strictly `#![forbid(unsafe_code)]`, zero floating-point arithmetic, zero DB/HTTP/Tokio deps.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::float_arithmetic)]
 
+pub mod cfo_whatif;
+pub mod consolidation;
+pub mod consolidation_snapshot;
+pub mod drilldown;
 pub mod engines;
 pub mod export;
+pub mod osv_before_after_simulator;
+pub mod planner;
+pub mod reports;
+pub mod rollup;
+pub mod security;
+pub mod turnover;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -108,7 +119,7 @@ pub struct DrilldownPayload {
     pub line_ids: BTreeSet<PrefixedUlid>,
 }
 
-/// Signed URL-safe HMAC-SHA256 drilldown URI codec.
+/// Signed URL-safe HMAC-SHA256 drilldown URI codec backed by Layer 1 [`erp_sdk_core::drilldown_codec`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrilldownUri;
 

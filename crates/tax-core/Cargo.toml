@@ -10,11 +10,23 @@ publish.workspace = true
 description = "Pure jurisdiction-agnostic tax core: regimes, rational rate brackets, inclusive/exclusive math, registers, amendments, and TaxPackHook."
 
 [dependencies]
-erp-sdk-core  = { workspace = true }
-erp-sdk-ports = { workspace = true }
-serde         = { workspace = true }
-serde_json    = { workspace = true }
-thiserror     = { workspace = true }
+aifina-sdk-domain     = { workspace = true }
+base64                = { workspace = true }
+cel                   = { workspace = true }
+ed25519-dalek         = { workspace = true }
+erp-sdk-content-watch = { workspace = true }
+erp-sdk-core          = { workspace = true }
+erp-sdk-ports         = { workspace = true }
+hex                   = { workspace = true }
+jiff                  = { workspace = true }
+semver                = { workspace = true }
+serde                 = { workspace = true }
+serde_json            = { workspace = true }
+sha2                  = { workspace = true }
+thiserror             = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
 
 [lints]
 workspace = true

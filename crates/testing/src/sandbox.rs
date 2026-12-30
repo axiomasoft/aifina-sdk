@@ -1,4 +1,4 @@
-//! Full thread-safe in-memory 1C/ERP sandbox implementing all 15 `aifina-sdk-domain` ports
+//! Full thread-safe in-memory ERP sandbox implementing all 15 `aifina-sdk-domain` ports
 //! (zero Tokio, zero DB, checked integer money, `BalanceGuard`, bitemporal slices).
 
 use std::collections::BTreeMap;

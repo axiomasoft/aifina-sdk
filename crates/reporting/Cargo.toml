@@ -11,10 +11,13 @@ description = "Pure analytical report schemas, HMAC-SHA256 JCS DrilldownUri code
 
 [dependencies]
 aifina-sdk-domain = { workspace = true }
+aifina-sdk-ledger = { workspace = true }
 base64            = { workspace = true }
 erp-sdk-core      = { workspace = true }
 erp-sdk-metadata  = { workspace = true }
+erp-sdk-ports     = { workspace = true }
 erp-sdk-workflow  = { workspace = true }
+hex               = { workspace = true }
 hmac              = { workspace = true }
 serde             = { workspace = true }
 serde_json        = { workspace = true }
