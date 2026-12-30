@@ -12,6 +12,7 @@ publish.workspace = true
 aifina-sdk = { workspace = true }
 aifina-sdk-domain = { workspace = true }
 aifina-sdk-metadata = { workspace = true }
+aifina-sdk-reporting = { workspace = true }
 aifina-sdk-workflow = { workspace = true }
 erp-sdk-authz = { workspace = true }
 erp-sdk-core = { workspace = true }

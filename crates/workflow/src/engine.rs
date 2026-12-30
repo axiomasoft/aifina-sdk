@@ -1,22 +1,30 @@
 //! High-level document posting and reversal orchestrator over domain ports and atomic `DomainTx`.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
+use aifina_sdk_documents::{DocumentDerivationEngine, check_period_open};
 use aifina_sdk_domain::ids::JournalEntryId;
 use aifina_sdk_domain::{
-    AccumulationRegisterPort, DocumentDerivationLink, DocumentDerivationPort, DocumentLinkRecord,
-    DocumentRecord, DocumentStorePort, DomainTxManagerPort, InfoRegisterPort, JournalPostRequest,
-    LedgerPostingPort, PostingTransaction,
+    AccumulationRegisterPort, DocumentDerivationLink, DocumentDerivationPort, DocumentDraft,
+    DocumentLinkRecord, DocumentRecord, DocumentStorePort, DomainTxManagerPort, InfoRegisterPort,
+    JournalPostRequest, LedgerPostingPort, PostingTransaction, SettingsStorePort,
 };
 use erp_sdk_core::{
-    BusinessDate, DocumentId, EventEnvelope, EventKind, EventMetadata, ProblemDetails, TenantCtx,
+    BusinessDate, CurrencyCode, DocumentId, EventEnvelope, EventKind, EventMetadata, Money,
+    ProblemDetails, QtyMicro, TenantCtx,
 };
+use erp_sdk_metadata::{NumberSequenceTracker, NumberingSeriesSpec};
 use erp_sdk_ports::EventPublisher;
 use erp_sdk_workflow::{
-    DocumentPostingHook, DocumentStatus, OptionalCapabilityGuard, PostingCommitPlan, PostingContext,
+    ApprovalGraph, DocumentPostingHook, DocumentStatus, OptionalCapabilityGuard, PostingCommitPlan,
+    PostingContext,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+/// Settings key checked fail-closed before posting or reversing documents.
+const PERIOD_LOCKED_THROUGH_KEY: &str = "accounting.period_locked_through";
 
 /// Receipt produced by [`DocumentLifecycleEngine::post_document`] or `reverse_document`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +55,11 @@ pub struct DocumentLifecycleEngine {
     events: Arc<dyn EventPublisher>,
     tx_manager: Option<Arc<dyn DomainTxManagerPort>>,
     derivations: Option<Arc<dyn DocumentDerivationPort>>,
+    settings: Option<Arc<dyn SettingsStorePort>>,
+    numbering_specs: BTreeMap<String, NumberingSeriesSpec>,
+    number_tracker: RwLock<NumberSequenceTracker>,
+    derivation_engine: Option<Arc<DocumentDerivationEngine>>,
+    approval_routes: BTreeMap<String, ApprovalGraph>,
     capability_guard: Option<Arc<RwLock<OptionalCapabilityGuard>>>,
     clock_fn: Arc<dyn Fn() -> i64 + Send + Sync>,
     hooks: RwLock<Vec<Arc<dyn DocumentPostingHook>>>,
@@ -70,10 +83,164 @@ impl DocumentLifecycleEngine {
             events,
             tx_manager: None,
             derivations: None,
+            settings: None,
+            numbering_specs: BTreeMap::new(),
+            number_tracker: RwLock::new(NumberSequenceTracker::new()),
+            derivation_engine: None,
+            approval_routes: BTreeMap::new(),
             capability_guard: None,
             clock_fn: Arc::new(|| 0),
             hooks: RwLock::new(Vec::new()),
         }
+    }
+
+    /// Attaches a [`SettingsStorePort`] used to enforce `accounting.period_locked_through`.
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<dyn SettingsStorePort>) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
+    /// Attaches metadata [`NumberingSeriesSpec`] definitions keyed by document kind.
+    #[must_use]
+    pub fn with_numbering(mut self, specs: BTreeMap<String, NumberingSeriesSpec>) -> Self {
+        self.numbering_specs = specs;
+        self
+    }
+
+    /// Attaches a [`DocumentDerivationEngine`] enabling [`Self::derive_document`].
+    #[must_use]
+    pub fn with_derivation_engine(mut self, engine: Arc<DocumentDerivationEngine>) -> Self {
+        self.derivation_engine = Some(engine);
+        self
+    }
+
+    /// Attaches acyclic [`ApprovalGraph`] routes keyed by document kind.
+    #[must_use]
+    pub fn with_approval_routes(mut self, routes: BTreeMap<String, ApprovalGraph>) -> Self {
+        self.approval_routes = routes;
+        self
+    }
+
+    /// Returns the registered approval route for `doc_kind`, if any.
+    #[must_use]
+    pub fn approval_route_for(&self, doc_kind: &str) -> Option<&ApprovalGraph> {
+        self.approval_routes.get(doc_kind)
+    }
+
+    async fn check_org_period_open(
+        &self,
+        ctx: &TenantCtx,
+        economic_date: BusinessDate,
+    ) -> Result<(), ProblemDetails> {
+        let Some(settings) = &self.settings else {
+            return Ok(());
+        };
+        let Some(rec) = settings
+            .get_setting(ctx, PERIOD_LOCKED_THROUGH_KEY)
+            .await?
+        else {
+            return Ok(());
+        };
+        let Some(cutoff_str) = rec.value.as_str() else {
+            return Ok(());
+        };
+        let cutoff = BusinessDate::parse(cutoff_str).map_err(|e| {
+            ProblemDetails::from_code(
+                "aifina.documents.invalid_period_lock",
+                format!("invalid `{PERIOD_LOCKED_THROUGH_KEY}` value: {e}"),
+            )
+            .with_status(500)
+        })?;
+        check_period_open(economic_date, Some(cutoff))
+    }
+
+    fn allocate_doc_number(
+        &self,
+        ctx: &TenantCtx,
+        doc_kind: &str,
+        economic_date: BusinessDate,
+    ) -> Result<Option<String>, ProblemDetails> {
+        let Some(spec) = self.numbering_specs.get(doc_kind) else {
+            return Ok(None);
+        };
+        let mut tracker = self.number_tracker.write().map_err(|_| {
+            ProblemDetails::from_code("aifina.infra.lock_poisoned", "numbering lock poisoned")
+                .with_status(500)
+        })?;
+        tracker
+            .allocate_next(ctx.org_id.as_str(), doc_kind, spec, economic_date)
+            .map(Some)
+    }
+
+    /// Derives a new target draft document from `source_id` using the attached
+    /// [`DocumentDerivationEngine`] and persists a [`DocumentDerivationLink`].
+    pub async fn derive_document(
+        &self,
+        ctx: &TenantCtx,
+        source_id: &DocumentId,
+        target_kind: &str,
+        economic_date: BusinessDate,
+        already_closed_qty: &[QtyMicro],
+    ) -> Result<DocumentRecord, ProblemDetails> {
+        let engine = self.derivation_engine.as_ref().ok_or_else(|| {
+            ProblemDetails::from_code(
+                "aifina.documents.derivation_engine_missing",
+                "no DocumentDerivationEngine attached to DocumentLifecycleEngine",
+            )
+            .with_status(501)
+        })?;
+        let source = self
+            .documents
+            .get_document(ctx, source_id)
+            .await?
+            .ok_or_else(|| {
+                ProblemDetails::from_code(
+                    "aifina.document.not_found",
+                    format!("source document `{source_id}` not found"),
+                )
+                .with_status(404)
+            })?;
+        let derived = engine.derive(
+            source.id.as_str(),
+            &source.doc_kind,
+            target_kind,
+            &source.header,
+            &source.lines,
+            already_closed_qty,
+        )?;
+        let saved = self
+            .documents
+            .save_draft(
+                ctx,
+                DocumentDraft {
+                    id: None,
+                    doc_kind: target_kind.to_owned(),
+                    economic_date,
+                    party_id: source.party_id,
+                    currency: source.currency,
+                    total: Money::new(source.total.minor, CurrencyCode::parse(source.currency.as_str()).unwrap_or(source.currency))
+                        .unwrap_or(source.total),
+                    required_capability: source.required_capability,
+                    header: derived.header,
+                    lines: derived.lines,
+                },
+            )
+            .await?;
+        if let Some(deriv_port) = &self.derivations {
+            deriv_port
+                .record_derivation(
+                    ctx,
+                    DocumentDerivationLink {
+                        parent_doc_id: source.id,
+                        child_doc_id: saved.id.clone(),
+                        relation: "derived_from".to_owned(),
+                        target_ref: None,
+                    },
+                )
+                .await?;
+        }
+        Ok(saved)
     }
 
     /// Attaches an atomic [`DomainTxManagerPort`] so posting/reversal commit or roll back as one unit.
@@ -153,6 +320,8 @@ impl DocumentLifecycleEngine {
             .with_status(409));
         }
 
+        self.check_org_period_open(ctx, doc.economic_date).await?;
+
         if let Some(guard) = &self.capability_guard {
             let guard_read = guard.read().map_err(|_| {
                 ProblemDetails::from_code("aifina.infra.lock_poisoned", "capability lock poisoned")
@@ -160,6 +329,12 @@ impl DocumentLifecycleEngine {
             })?;
             guard_read.check_create(doc.required_capability.as_deref())?;
         }
+
+        let allocated_number = if doc.number.is_empty() {
+            self.allocate_doc_number(ctx, &doc.doc_kind, doc.economic_date)?
+        } else {
+            None
+        };
 
         let matching_hooks = self
             .hooks
@@ -266,11 +441,16 @@ impl DocumentLifecycleEngine {
                 outbox_events: vec![event_env.clone()],
             };
             let receipt = tx_mgr.commit_atomic(ctx, tx).await?;
-            let updated = receipt.document.unwrap_or_else(|| {
+            let mut updated = receipt.document.unwrap_or_else(|| {
                 let mut d = doc.clone();
                 d.status = DocumentStatus::Posted;
                 d
             });
+            if updated.number.is_empty()
+                && let Some(num) = allocated_number
+            {
+                updated.number = num;
+            }
             // Best-effort live bus broadcast after atomic commit succeeds.
             let _ = self.events.publish(ctx, event_env).await;
             return Ok(PostedDocumentReceipt {
@@ -340,10 +520,15 @@ impl DocumentLifecycleEngine {
                 )
                 .await?;
         }
-        let updated = self
+        let mut updated = self
             .documents
             .transition_status(ctx, &doc.id, DocumentStatus::Posted)
             .await?;
+        if updated.number.is_empty()
+            && let Some(num) = allocated_number
+        {
+            updated.number = num;
+        }
 
         let meta = EventMetadata::from_tenant_ctx(
             ctx,
@@ -403,6 +588,8 @@ impl DocumentLifecycleEngine {
             )
             .with_status(409));
         }
+
+        self.check_org_period_open(ctx, reversal_date).await?;
 
         let matching_hooks = self
             .hooks

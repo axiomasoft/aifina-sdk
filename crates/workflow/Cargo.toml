@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+aifina-sdk-documents = { workspace = true }
 aifina-sdk-domain = { workspace = true }
 erp-sdk-core = { workspace = true }
 erp-sdk-metadata = { workspace = true }

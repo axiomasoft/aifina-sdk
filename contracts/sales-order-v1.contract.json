@@ -51,7 +51,7 @@
       "indexed": true,
       "schemaOwner": "aifina-sdk",
       "baseTypeOwner": "axioma-core",
-      "baseType": "axioma_core::money::BusinessDate"
+      "baseType": "erp_sdk_core::money::BusinessDate"
     },
     "expectedRevision": {
       "kind": "i64",
@@ -84,7 +84,7 @@
           "exactMicroDivisor": "100000",
           "celExpr": "qty_micro > 0",
           "baseTypeOwner": "axioma-core",
-          "baseType": "axioma_core::money::QtyScaled11",
+          "baseType": "erp_sdk_core::money::QtyScaled11",
           "required": true
         }
       }

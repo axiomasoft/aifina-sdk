@@ -12,6 +12,42 @@ use serde_json::Value;
 
 use crate::ids::{AccountId, CatalogEntryId, ContractId, ItemSkuId, WarehouseId};
 
+/// Bank account record attached to an organization profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgBankAccount {
+    /// Bank account identifier.
+    pub account_id: String,
+    /// Bank legal/display name.
+    pub bank_name: String,
+    /// Bank routing / clearing code.
+    pub bank_code: String,
+    /// Account number string.
+    pub account_number: String,
+    /// Account currency.
+    pub currency: CurrencyCode,
+    /// Whether this account is the default settlement account.
+    #[serde(default)]
+    pub is_default: bool,
+}
+
+/// Authorized signatory attached to an organization profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgSigner {
+    /// Role title (e.g. `"director"`, `"chief_accountant"`).
+    pub role_title: String,
+    /// Signatory display name.
+    pub full_name: String,
+    /// Active flag.
+    #[serde(default = "default_true_bool")]
+    pub active: bool,
+}
+
+const fn default_true_bool() -> bool {
+    true
+}
+
 /// Organization entity record inside a tenant hierarchy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +62,30 @@ pub struct OrgRecord {
     pub parent_org_id: Option<OrgId>,
     /// Whether the organization accepts new postings.
     pub active: bool,
+    /// Optional jurisdiction-neutral tax identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax_code: Option<String>,
+    /// Optional registered legal address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legal_address: Option<String>,
+    /// Optional active tax regime code (e.g. `"standard_vat"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax_regime_code: Option<String>,
+    /// Accounting policy key-value configuration (zero floats).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub accounting_policy: BTreeMap<String, Value>,
+    /// Bank accounts owned by the organization.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bank_accounts: Vec<OrgBankAccount>,
+    /// Authorized signatories for print forms and statutory filings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signers: Vec<OrgSigner>,
+    /// Monotonic optimistic revision number.
+    #[serde(default)]
+    pub version: u64,
+    /// `true` when this organization belongs to an isolated demo sandbox.
+    #[serde(default)]
+    pub is_demo: bool,
 }
 
 /// Business direction / cost-center / segment record.
@@ -60,6 +120,38 @@ pub trait OrgDirectoryPort: Send + Sync {
         &'a self,
         ctx: &'a TenantCtx,
     ) -> BoxFuture<'a, Result<Vec<DirectionRecord>, ProblemDetails>>;
+
+    /// Creates or updates an organization profile scoped to `ctx.tenant_id`.
+    fn upsert_org<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        org: OrgRecord,
+    ) -> BoxFuture<'a, Result<OrgRecord, ProblemDetails>> {
+        let _ = (ctx, org);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.org.write_unsupported",
+                "this OrgDirectoryPort backend does not implement upsert_org",
+            )
+            .with_status(501))
+        })
+    }
+
+    /// Creates or updates a business direction scoped to `ctx.org_id`.
+    fn upsert_direction<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        direction: DirectionRecord,
+    ) -> BoxFuture<'a, Result<DirectionRecord, ProblemDetails>> {
+        let _ = (ctx, direction);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.org.write_unsupported",
+                "this OrgDirectoryPort backend does not implement upsert_direction",
+            )
+            .with_status(501))
+        })
+    }
 }
 
 /// Counterparty legal classification.
@@ -155,6 +247,54 @@ pub trait PartyDirectoryPort: Send + Sync {
         ctx: &'a TenantCtx,
         party_id: &'a PartyId,
     ) -> BoxFuture<'a, Result<Vec<ContractRecord>, ProblemDetails>>;
+
+    /// Creates or updates a counterparty inside `ctx.org_id`.
+    fn upsert_party<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        party: PartyRecord,
+    ) -> BoxFuture<'a, Result<PartyRecord, ProblemDetails>> {
+        let _ = (ctx, party);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.party.write_unsupported",
+                "this PartyDirectoryPort backend does not implement upsert_party",
+            )
+            .with_status(501))
+        })
+    }
+
+    /// Creates or updates a contract inside `ctx.org_id`.
+    fn upsert_contract<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        contract: ContractRecord,
+    ) -> BoxFuture<'a, Result<ContractRecord, ProblemDetails>> {
+        let _ = (ctx, contract);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.party.write_unsupported",
+                "this PartyDirectoryPort backend does not implement upsert_contract",
+            )
+            .with_status(501))
+        })
+    }
+
+    /// Soft-archives a counterparty (`active = false`) inside `ctx.org_id`.
+    fn archive_party<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        party_id: &'a PartyId,
+    ) -> BoxFuture<'a, Result<(), ProblemDetails>> {
+        let _ = (ctx, party_id);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.party.write_unsupported",
+                "this PartyDirectoryPort backend does not implement archive_party",
+            )
+            .with_status(501))
+        })
+    }
 }
 
 /// Inventory item / SKU master record.
@@ -241,6 +381,38 @@ pub trait StockCatalogPort: Send + Sync {
         item_id: &'a ItemSkuId,
         as_of: BusinessDate,
     ) -> BoxFuture<'a, Result<StockBalanceRow, ProblemDetails>>;
+
+    /// Creates or updates an inventory item inside `ctx.org_id`.
+    fn upsert_item<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        item: StockItemRecord,
+    ) -> BoxFuture<'a, Result<StockItemRecord, ProblemDetails>> {
+        let _ = (ctx, item);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.stock.write_unsupported",
+                "this StockCatalogPort backend does not implement upsert_item",
+            )
+            .with_status(501))
+        })
+    }
+
+    /// Creates or updates a warehouse inside `ctx.org_id`.
+    fn upsert_warehouse<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        warehouse: WarehouseRecord,
+    ) -> BoxFuture<'a, Result<WarehouseRecord, ProblemDetails>> {
+        let _ = (ctx, warehouse);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.stock.write_unsupported",
+                "this StockCatalogPort backend does not implement upsert_warehouse",
+            )
+            .with_status(501))
+        })
+    }
 }
 
 /// Standard accounting balance-sheet classification.
@@ -300,6 +472,22 @@ pub trait AccountPlanPort: Send + Sync {
         &'a self,
         ctx: &'a TenantCtx,
     ) -> BoxFuture<'a, Result<Vec<AccountRecord>, ProblemDetails>>;
+
+    /// Creates or updates a chart-of-accounts entry inside `ctx.org_id`.
+    fn upsert_account<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        account: AccountRecord,
+    ) -> BoxFuture<'a, Result<AccountRecord, ProblemDetails>> {
+        let _ = (ctx, account);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.accounts.write_unsupported",
+                "this AccountPlanPort backend does not implement upsert_account",
+            )
+            .with_status(501))
+        })
+    }
 }
 
 /// Exact rational currency exchange rate record (zero floats).
@@ -326,6 +514,22 @@ pub trait CurrencyRatePort: Send + Sync {
         quote: CurrencyCode,
         date: BusinessDate,
     ) -> BoxFuture<'a, Result<Option<CurrencyRateRecord>, ProblemDetails>>;
+
+    /// Records an effective-dated FX rate inside `ctx.org_id`.
+    fn set_rate<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        rate: CurrencyRateRecord,
+    ) -> BoxFuture<'a, Result<CurrencyRateRecord, ProblemDetails>> {
+        let _ = (ctx, rate);
+        Box::pin(async {
+            Err(ProblemDetails::from_code(
+                "aifina.currency_rates.write_unsupported",
+                "this CurrencyRatePort backend does not implement set_rate",
+            )
+            .with_status(501))
+        })
+    }
 }
 
 /// Entry stored inside a module-defined custom catalog.

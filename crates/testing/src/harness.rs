@@ -259,8 +259,13 @@ impl TestHostBuilder {
         let tax = Arc::new(InMemoryTaxCalculator::default());
         let treasury = Arc::new(InMemoryTreasuryStore::default());
         let assets = Arc::new(InMemoryAssetDirectory::default());
-        let reports = Arc::new(InMemoryReportEngine::default());
-        let print_forms = Arc::new(InMemoryPrintRenderer::default());
+        let reports = Arc::new(InMemoryReportEngine::with_stores(
+            Arc::clone(&ledger),
+            Arc::clone(&accounts),
+            Arc::clone(&accumulation_registers),
+            Arc::clone(&custom_catalogs),
+        ));
+        let print_forms = Arc::new(InMemoryPrintRenderer::with_documents(Arc::clone(&documents)));
         let calculation_registers = Arc::new(InMemoryCalculationRegister::default());
         let settings = Arc::new(InMemorySettingsStore::default());
         let derivations = Arc::new(InMemoryDocumentDerivationStore::default());

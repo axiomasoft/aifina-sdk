@@ -558,7 +558,22 @@ impl AifinaHost {
         if let Some(deriv) = di.resolve::<dyn DocumentDerivationPort>() {
             engine = engine.with_derivations(deriv);
         }
+        if let Some(settings) = di.resolve::<dyn SettingsStorePort>() {
+            engine = engine.with_settings(settings);
+        }
         if let Ok(ext) = self.extensions.read() {
+            let mut numbering = BTreeMap::new();
+            for doc in &ext.metadata.bundle().documents {
+                if let Some(spec) = &doc.numbering {
+                    numbering.insert(doc.key.clone(), spec.clone());
+                }
+            }
+            if !numbering.is_empty() {
+                engine = engine.with_numbering(numbering);
+            }
+            if !ext.approval_routes.is_empty() {
+                engine = engine.with_approval_routes(ext.approval_routes.clone());
+            }
             for hook in &ext.posting_hooks {
                 engine.register_hook(Arc::clone(hook))?;
             }

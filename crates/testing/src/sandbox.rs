@@ -22,8 +22,8 @@ use aifina_sdk_domain::{
     TaxLineInput, TaxLineResult, TaxRegimeSnapshot, TreasuryPort, TrialBalanceRow, WarehouseRecord,
 };
 use erp_sdk_core::{
-    BusinessDate, CurrencyCode, DocumentId, Money, OrgId, PageInfo, PageResponse, PartyId,
-    ProblemDetails, QtyMicro, RationalRate, RoundingMode, TenantCtx, apply_rational_rate,
+    BusinessDate, CurrencyCode, DocumentId, Money, OrgId, PageInfo, PageRequest, PageResponse,
+    PartyId, ProblemDetails, QtyMicro, RationalRate, RoundingMode, TenantCtx, apply_rational_rate,
 };
 use erp_sdk_metadata::BalanceGuardMode;
 use erp_sdk_ports::BoxFuture;
@@ -182,6 +182,38 @@ impl OrgDirectoryPort for InMemoryOrgDirectory {
                 .unwrap_or_default())
         })
     }
+
+    fn upsert_org<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        mut org: OrgRecord,
+    ) -> BoxFuture<'a, Result<OrgRecord, ProblemDetails>> {
+        Box::pin(async move {
+            let mut g = self.orgs.write().map_err(|_| lock_err())?;
+            let key = (ctx.tenant_id.to_string(), org.org_id.to_string());
+            let next_ver = g.get(&key).map(|prev| prev.version).unwrap_or(0).saturating_add(1);
+            org.version = next_ver;
+            g.insert(key, org.clone());
+            Ok(org)
+        })
+    }
+
+    fn upsert_direction<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        direction: DirectionRecord,
+    ) -> BoxFuture<'a, Result<DirectionRecord, ProblemDetails>> {
+        Box::pin(async move {
+            let mut g = self.directions.write().map_err(|_| lock_err())?;
+            let list = g.entry(ctx.org_id.as_str().to_owned()).or_default();
+            if let Some(pos) = list.iter().position(|d| d.direction_id == direction.direction_id) {
+                list[pos] = direction.clone();
+            } else {
+                list.push(direction.clone());
+            }
+            Ok(direction)
+        })
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -283,6 +315,51 @@ impl PartyDirectoryPort for InMemoryPartyDirectory {
                 .filter(|((o, _), c)| o == &oid && &c.party_id == party_id)
                 .map(|(_, c)| c.clone())
                 .collect())
+        })
+    }
+
+    fn upsert_party<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        party: PartyRecord,
+    ) -> BoxFuture<'a, Result<PartyRecord, ProblemDetails>> {
+        Box::pin(async move {
+            self.parties
+                .write()
+                .map_err(|_| lock_err())?
+                .insert((ctx.org_id.to_string(), party.party_id.to_string()), party.clone());
+            Ok(party)
+        })
+    }
+
+    fn upsert_contract<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        contract: ContractRecord,
+    ) -> BoxFuture<'a, Result<ContractRecord, ProblemDetails>> {
+        Box::pin(async move {
+            self.contracts.write().map_err(|_| lock_err())?.insert(
+                (ctx.org_id.to_string(), contract.contract_id.to_string()),
+                contract.clone(),
+            );
+            Ok(contract)
+        })
+    }
+
+    fn archive_party<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        party_id: &'a PartyId,
+    ) -> BoxFuture<'a, Result<(), ProblemDetails>> {
+        Box::pin(async move {
+            let mut g = self.parties.write().map_err(|_| lock_err())?;
+            let key = (ctx.org_id.to_string(), party_id.to_string());
+            let party = g.get_mut(&key).ok_or_else(|| {
+                ProblemDetails::from_code("aifina.party.not_found", "party not found")
+                    .with_status(404)
+            })?;
+            party.active = false;
+            Ok(())
         })
     }
 }
@@ -430,6 +507,34 @@ impl StockCatalogPort for InMemoryStockCatalog {
                 }))
         })
     }
+
+    fn upsert_item<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        item: StockItemRecord,
+    ) -> BoxFuture<'a, Result<StockItemRecord, ProblemDetails>> {
+        Box::pin(async move {
+            self.items
+                .write()
+                .map_err(|_| lock_err())?
+                .insert((ctx.org_id.to_string(), item.item_id.to_string()), item.clone());
+            Ok(item)
+        })
+    }
+
+    fn upsert_warehouse<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        warehouse: WarehouseRecord,
+    ) -> BoxFuture<'a, Result<WarehouseRecord, ProblemDetails>> {
+        Box::pin(async move {
+            self.warehouses.write().map_err(|_| lock_err())?.insert(
+                (ctx.org_id.to_string(), warehouse.warehouse_id.to_string()),
+                warehouse.clone(),
+            );
+            Ok(warehouse)
+        })
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -500,6 +605,20 @@ impl AccountPlanPort for InMemoryAccountPlan {
                 .collect())
         })
     }
+
+    fn upsert_account<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        account: AccountRecord,
+    ) -> BoxFuture<'a, Result<AccountRecord, ProblemDetails>> {
+        Box::pin(async move {
+            self.accounts.write().map_err(|_| lock_err())?.insert(
+                (ctx.org_id.to_string(), account.account_id.to_string()),
+                account.clone(),
+            );
+            Ok(account)
+        })
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -551,6 +670,17 @@ impl CurrencyRatePort for InMemoryCurrencyRates {
                 })
                 .max_by_key(|r| r.effective_date)
                 .cloned())
+        })
+    }
+
+    fn set_rate<'a>(
+        &'a self,
+        _ctx: &'a TenantCtx,
+        rate: CurrencyRateRecord,
+    ) -> BoxFuture<'a, Result<CurrencyRateRecord, ProblemDetails>> {
+        Box::pin(async move {
+            self.rates.write().map_err(|_| lock_err())?.push(rate.clone());
+            Ok(rate)
         })
     }
 }
@@ -889,6 +1019,44 @@ impl DocumentStorePort for InMemoryDocumentStore {
                 .unwrap_or_default())
         })
     }
+
+    fn archive_draft<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        id: &'a DocumentId,
+    ) -> BoxFuture<'a, Result<(), ProblemDetails>> {
+        Box::pin(async move {
+            let mut g = self.inner.write().map_err(|_| lock_err())?;
+            let oid = ctx.org_id.to_string();
+            let id_str = id.to_string();
+            let key = (oid.clone(), id_str.clone());
+            let doc = g.docs.get(&key).ok_or_else(|| {
+                ProblemDetails::from_code("aifina.document.not_found", "document not found")
+                    .with_status(404)
+            })?;
+            if doc.status != DocumentStatus::Draft {
+                return Err(ProblemDetails::from_code(
+                    "aifina.document.referenced",
+                    "cannot archive non-draft document",
+                )
+                .with_status(409));
+            }
+            let referenced = g
+                .links
+                .iter()
+                .any(|((lo, _), list)| lo == &oid && list.iter().any(|l| l.target_id.as_str() == id_str))
+                || g.links.get(&key).is_some_and(|l| !l.is_empty());
+            if referenced {
+                return Err(ProblemDetails::from_code(
+                    "aifina.document.referenced",
+                    "cannot archive document referenced by links",
+                )
+                .with_status(409));
+            }
+            g.docs.remove(&key);
+            Ok(())
+        })
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -897,8 +1065,11 @@ impl DocumentStorePort for InMemoryDocumentStore {
 
 #[derive(Clone)]
 struct StoredJournalEntry {
+    journal_entry_id: JournalEntryId,
     org_id: String,
+    source_document_id: DocumentId,
     economic_date: BusinessDate,
+    reversal_of: Option<JournalEntryId>,
     legs: Vec<LedgerLeg>,
 }
 
@@ -1018,8 +1189,11 @@ impl LedgerPostingPort for InMemoryLedgerStore {
             g.entries.insert(
                 jid.to_string(),
                 StoredJournalEntry {
+                    journal_entry_id: jid.clone(),
                     org_id: ctx.org_id.to_string(),
+                    source_document_id: request.source_document_id,
                     economic_date: request.economic_date,
+                    reversal_of: None,
                     legs: request.legs,
                 },
             );
@@ -1142,6 +1316,41 @@ impl LedgerPostingPort for InMemoryLedgerStore {
                 }
             }
             Ok(net)
+        })
+    }
+
+    fn list_journal_entries<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        from_date: BusinessDate,
+        to_date: BusinessDate,
+        account_code: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<aifina_sdk_domain::JournalEntrySummary>, ProblemDetails>> {
+        Box::pin(async move {
+            let g = self.inner.read().map_err(|_| lock_err())?;
+            let mut out: Vec<aifina_sdk_domain::JournalEntrySummary> = g
+                .entries
+                .values()
+                .filter(|e| {
+                    e.org_id == ctx.org_id.as_str()
+                        && e.economic_date >= from_date
+                        && e.economic_date <= to_date
+                        && account_code.is_none_or(|code| e.legs.iter().any(|l| l.account_code == code))
+                })
+                .map(|e| aifina_sdk_domain::JournalEntrySummary {
+                    journal_entry_id: e.journal_entry_id.clone(),
+                    source_document_id: e.source_document_id.clone(),
+                    economic_date: e.economic_date,
+                    reversal_of: e.reversal_of.clone(),
+                    legs: e.legs.clone(),
+                })
+                .collect();
+            out.sort_by(|a, b| {
+                a.economic_date
+                    .cmp(&b.economic_date)
+                    .then_with(|| a.journal_entry_id.as_str().cmp(b.journal_entry_id.as_str()))
+            });
+            Ok(out)
         })
     }
 }
@@ -1706,6 +1915,17 @@ impl TaxCalculationPort for InMemoryTaxCalculator {
             })
         })
     }
+
+    fn set_active_regime<'a>(
+        &'a self,
+        _ctx: &'a TenantCtx,
+        regime: TaxRegimeSnapshot,
+    ) -> BoxFuture<'a, Result<TaxRegimeSnapshot, ProblemDetails>> {
+        Box::pin(async move {
+            *self.regime.write().map_err(|_| lock_err())? = Some(regime.clone());
+            Ok(regime)
+        })
+    }
 }
 
 /// In-memory treasury & budget control store.
@@ -1818,6 +2038,45 @@ impl TreasuryPort for InMemoryTreasuryStore {
                 .unwrap_or_default())
         })
     }
+
+    fn set_budget_limit<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        snapshot: BudgetLimitSnapshot,
+    ) -> BoxFuture<'a, Result<BudgetLimitSnapshot, ProblemDetails>> {
+        Box::pin(async move {
+            self.limits.write().map_err(|_| lock_err())?.insert(
+                (
+                    ctx.org_id.to_string(),
+                    snapshot.budget_code.clone(),
+                    snapshot.period.clone(),
+                ),
+                snapshot.clone(),
+            );
+            Ok(snapshot)
+        })
+    }
+
+    fn transition_payment_request<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        id: &'a PaymentRequestId,
+        next_status: &'a str,
+    ) -> BoxFuture<'a, Result<PaymentRequestRecord, ProblemDetails>> {
+        Box::pin(async move {
+            let mut g = self.requests.write().map_err(|_| lock_err())?;
+            let list = g.get_mut(ctx.org_id.as_str()).ok_or_else(|| {
+                ProblemDetails::from_code("aifina.treasury.not_found", "payment request not found")
+                    .with_status(404)
+            })?;
+            let rec = list.iter_mut().find(|r| &r.id == id).ok_or_else(|| {
+                ProblemDetails::from_code("aifina.treasury.not_found", "payment request not found")
+                    .with_status(404)
+            })?;
+            rec.status = next_status.to_owned();
+            Ok(rec.clone())
+        })
+    }
 }
 
 /// In-memory fixed/intangible asset directory.
@@ -1867,15 +2126,50 @@ impl AssetDirectoryPort for InMemoryAssetDirectory {
                 .collect())
         })
     }
+
+    fn upsert_asset<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        asset: AssetRecord,
+    ) -> BoxFuture<'a, Result<AssetRecord, ProblemDetails>> {
+        Box::pin(async move {
+            self.assets
+                .write()
+                .map_err(|_| lock_err())?
+                .insert((ctx.org_id.to_string(), asset.asset_id.to_string()), asset.clone());
+            Ok(asset)
+        })
+    }
 }
 
-/// In-memory analytical report execution stub returning registered rows or an empty result set.
+/// In-memory SKD report execution engine computing real OSV, Account Card, P&L, and stock balances.
 #[derive(Default)]
 pub struct InMemoryReportEngine {
     canned: RwLock<BTreeMap<String, ReportResultSet>>,
+    ledger: Option<std::sync::Arc<InMemoryLedgerStore>>,
+    accounts: Option<std::sync::Arc<InMemoryAccountPlan>>,
+    accum: Option<std::sync::Arc<InMemoryAccumulationRegister>>,
+    custom_catalogs: Option<std::sync::Arc<InMemoryCustomCatalogStore>>,
 }
 
 impl InMemoryReportEngine {
+    /// Connects this report engine to live in-memory stores for real report computation.
+    #[must_use]
+    pub fn with_stores(
+        ledger: std::sync::Arc<InMemoryLedgerStore>,
+        accounts: std::sync::Arc<InMemoryAccountPlan>,
+        accum: std::sync::Arc<InMemoryAccumulationRegister>,
+        custom_catalogs: std::sync::Arc<InMemoryCustomCatalogStore>,
+    ) -> Self {
+        Self {
+            canned: RwLock::new(BTreeMap::new()),
+            ledger: Some(ledger),
+            accounts: Some(accounts),
+            accum: Some(accum),
+            custom_catalogs: Some(custom_catalogs),
+        }
+    }
+
     /// Seeds a deterministic report output for `report_key`.
     pub fn seed_result(&self, result: ReportResultSet) {
         if let Ok(mut g) = self.canned.write() {
@@ -1887,41 +2181,561 @@ impl InMemoryReportEngine {
 impl ReportQueryPort for InMemoryReportEngine {
     fn run_report<'a>(
         &'a self,
-        _ctx: &'a TenantCtx,
+        ctx: &'a TenantCtx,
         request: ReportQueryRequest,
     ) -> BoxFuture<'a, Result<ReportResultSet, ProblemDetails>> {
         Box::pin(async move {
-            Ok(self
+            if let Some(canned) = self
                 .canned
                 .read()
                 .map_err(|_| lock_err())?
                 .get(&request.report_key)
                 .cloned()
-                .unwrap_or_else(|| ReportResultSet {
-                    report_key: request.report_key,
-                    columns: vec!["period".to_owned()],
-                    rows: vec![ReportResultRow {
-                        cells: BTreeMap::from([(
-                            "period".to_owned(),
-                            ReportCellValue::Text(format!(
-                                "{}..{}",
-                                request.from_date, request.to_date
-                            )),
-                        )]),
-                    }],
-                    totals: BTreeMap::new(),
-                }))
+            {
+                return Ok(canned);
+            }
+            let currency = request
+                .filters
+                .get("currency")
+                .and_then(|v| v.as_str())
+                .and_then(|s| CurrencyCode::parse(s).ok())
+                .unwrap_or(CurrencyCode::RUB);
+            match request.report_key.as_str() {
+                "standard.osv" if self.ledger.is_some() => {
+                    let ledger = self.ledger.as_ref().ok_or_else(lock_err)?;
+                    let epoch_start = BusinessDate::new(1970, 1, 1)
+                        .map_err(|e| ProblemDetails::from_code("aifina.reporting.invalid", e.to_string()))?;
+                    let entries = ledger
+                        .list_journal_entries(ctx, epoch_start, request.to_date, None)
+                        .await?;
+                    let osv = aifina_sdk_reporting::build_trial_balance_osv(
+                        &entries,
+                        request.from_date,
+                        request.to_date,
+                        currency,
+                    )?;
+                    let rows = osv
+                        .rows
+                        .into_iter()
+                        .map(|r| ReportResultRow {
+                            cells: BTreeMap::from([
+                                ("accountCode".to_owned(), ReportCellValue::Text(r.account_code)),
+                                ("openingDebit".to_owned(), ReportCellValue::Money(r.opening_debit)),
+                                ("openingCredit".to_owned(), ReportCellValue::Money(r.opening_credit)),
+                                ("periodDebit".to_owned(), ReportCellValue::Money(r.period_debit)),
+                                ("periodCredit".to_owned(), ReportCellValue::Money(r.period_credit)),
+                                ("closingDebit".to_owned(), ReportCellValue::Money(r.closing_debit)),
+                                ("closingCredit".to_owned(), ReportCellValue::Money(r.closing_credit)),
+                            ]),
+                        })
+                        .collect();
+                    let totals = BTreeMap::from([
+                        ("openingDebit".to_owned(), ReportCellValue::Money(osv.total_opening_debit)),
+                        ("openingCredit".to_owned(), ReportCellValue::Money(osv.total_opening_credit)),
+                        ("periodDebit".to_owned(), ReportCellValue::Money(osv.total_period_debit)),
+                        ("periodCredit".to_owned(), ReportCellValue::Money(osv.total_period_credit)),
+                        ("closingDebit".to_owned(), ReportCellValue::Money(osv.total_closing_debit)),
+                        ("closingCredit".to_owned(), ReportCellValue::Money(osv.total_closing_credit)),
+                        ("isBalanced".to_owned(), ReportCellValue::Bool(osv.is_balanced)),
+                    ]);
+                    return Ok(ReportResultSet {
+                        report_key: request.report_key,
+                        columns: vec![
+                            "accountCode".to_owned(),
+                            "openingDebit".to_owned(),
+                            "openingCredit".to_owned(),
+                            "periodDebit".to_owned(),
+                            "periodCredit".to_owned(),
+                            "closingDebit".to_owned(),
+                            "closingCredit".to_owned(),
+                        ],
+                        rows,
+                        totals,
+                    });
+                }
+                "standard.account_card" if self.ledger.is_some() => {
+                    let ledger = self.ledger.as_ref().ok_or_else(lock_err)?;
+                    let account_code = request
+                        .filters
+                        .get("accountCode")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| {
+                            ProblemDetails::from_code(
+                                "aifina.reporting.missing_filter",
+                                "standard.account_card requires filters.accountCode",
+                            )
+                            .with_status(422)
+                        })?;
+                    let epoch_start = BusinessDate::new(1970, 1, 1)
+                        .map_err(|e| ProblemDetails::from_code("aifina.reporting.invalid", e.to_string()))?;
+                    let entries = ledger
+                        .list_journal_entries(ctx, epoch_start, request.to_date, Some(account_code))
+                        .await?;
+                    let card = aifina_sdk_reporting::build_account_card(
+                        &entries,
+                        account_code,
+                        request.from_date,
+                        request.to_date,
+                        currency,
+                        None,
+                    )?;
+                    let rows = card
+                        .lines
+                        .into_iter()
+                        .map(|l| ReportResultRow {
+                            cells: BTreeMap::from([
+                                ("economicDate".to_owned(), ReportCellValue::Date(l.economic_date)),
+                                ("journalEntryId".to_owned(), ReportCellValue::Text(l.journal_entry_id)),
+                                ("sourceDocumentId".to_owned(), ReportCellValue::Text(l.source_document_id.to_string())),
+                                ("debit".to_owned(), ReportCellValue::Money(l.debit)),
+                                ("credit".to_owned(), ReportCellValue::Money(l.credit)),
+                                ("runningBalance".to_owned(), ReportCellValue::Money(l.running_balance)),
+                                ("memo".to_owned(), ReportCellValue::Text(l.memo)),
+                            ]),
+                        })
+                        .collect();
+                    let totals = BTreeMap::from([
+                        ("openingBalance".to_owned(), ReportCellValue::Money(card.opening_balance)),
+                        ("closingBalance".to_owned(), ReportCellValue::Money(card.closing_balance)),
+                    ]);
+                    return Ok(ReportResultSet {
+                        report_key: request.report_key,
+                        columns: vec![
+                            "economicDate".to_owned(),
+                            "journalEntryId".to_owned(),
+                            "sourceDocumentId".to_owned(),
+                            "debit".to_owned(),
+                            "credit".to_owned(),
+                            "runningBalance".to_owned(),
+                            "memo".to_owned(),
+                        ],
+                        rows,
+                        totals,
+                    });
+                }
+                "standard.pnl" if self.ledger.is_some() && self.accounts.is_some() => {
+                    let ledger = self.ledger.as_ref().ok_or_else(lock_err)?;
+                    let accounts = self.accounts.as_ref().ok_or_else(lock_err)?;
+                    let acc_list = accounts.list_accounts(ctx).await?;
+                    let entries = ledger
+                        .list_journal_entries(ctx, request.from_date, request.to_date, None)
+                        .await?;
+                    let pnl = aifina_sdk_reporting::build_pnl_summary(
+                        &acc_list,
+                        &entries,
+                        request.from_date,
+                        request.to_date,
+                        currency,
+                    )?;
+                    return Ok(ReportResultSet {
+                        report_key: request.report_key,
+                        columns: vec!["revenue".to_owned(), "expenses".to_owned(), "netIncome".to_owned()],
+                        rows: vec![ReportResultRow {
+                            cells: BTreeMap::from([
+                                ("revenue".to_owned(), ReportCellValue::Money(pnl.revenue)),
+                                ("expenses".to_owned(), ReportCellValue::Money(pnl.expenses)),
+                                ("netIncome".to_owned(), ReportCellValue::Money(pnl.net_income)),
+                            ]),
+                        }],
+                        totals: BTreeMap::from([
+                            ("revenue".to_owned(), ReportCellValue::Money(pnl.revenue)),
+                            ("expenses".to_owned(), ReportCellValue::Money(pnl.expenses)),
+                            ("netIncome".to_owned(), ReportCellValue::Money(pnl.net_income)),
+                        ]),
+                    });
+                }
+                "standard.stock_balances" if self.accum.is_some() => {
+                    let accum = self.accum.as_ref().ok_or_else(lock_err)?;
+                    let register_key = request
+                        .filters
+                        .get("registerKey")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("proc.stock")
+                        .to_owned();
+                    let balances = accum
+                        .query_balances(
+                            ctx,
+                            AccumulationBalanceQuery {
+                                register_key,
+                                as_of: request.to_date,
+                                dimension_filter: BTreeMap::new(),
+                            },
+                        )
+                        .await?;
+                    let rows = balances
+                        .into_iter()
+                        .map(|b| {
+                            let mut cells = BTreeMap::new();
+                            for (k, v) in b.dimensions {
+                                cells.insert(k, ReportCellValue::Text(v));
+                            }
+                            for (k, v) in b.qty_balances {
+                                cells.insert(k, ReportCellValue::Qty(v));
+                            }
+                            for (k, v) in b.money_balances {
+                                cells.insert(k, ReportCellValue::Money(v));
+                            }
+                            ReportResultRow { cells }
+                        })
+                        .collect();
+                    return Ok(ReportResultSet {
+                        report_key: request.report_key,
+                        columns: vec!["item".to_owned(), "qty".to_owned(), "cost".to_owned()],
+                        rows,
+                        totals: BTreeMap::new(),
+                    });
+                }
+                _ => {}
+            }
+            Ok(ReportResultSet {
+                report_key: request.report_key,
+                columns: vec!["period".to_owned()],
+                rows: vec![ReportResultRow {
+                    cells: BTreeMap::from([(
+                        "period".to_owned(),
+                        ReportCellValue::Text(format!(
+                            "{}..{}",
+                            request.from_date, request.to_date
+                        )),
+                    )]),
+                }],
+                totals: BTreeMap::new(),
+            })
+        })
+    }
+
+    fn run_query_dsl<'a>(
+        &'a self,
+        ctx: &'a TenantCtx,
+        spec: &'a erp_sdk_metadata::QueryDslSpec,
+        params: BTreeMap<String, serde_json::Value>,
+    ) -> BoxFuture<'a, Result<ReportResultSet, ProblemDetails>> {
+        Box::pin(async move {
+            spec.validate()?;
+            let mut rows: Vec<BTreeMap<String, ReportCellValue>> = Vec::new();
+            let entity = spec.primary.entity_key.as_str();
+
+            if let Some(catalogs) = &self.custom_catalogs {
+                let page = catalogs
+                    .query_entries(
+                        ctx,
+                        CatalogQuery {
+                            catalog_key: entity.to_owned(),
+                            search: None,
+                            parent_id: None,
+                            owner_id: None,
+                            include_inactive: true,
+                            page: PageRequest {
+                                limit: 10_000,
+                                cursor: None,
+                                sort: Vec::new(),
+                            },
+                        },
+                    )
+                    .await?;
+                for entry in page.items {
+                    let mut map = BTreeMap::new();
+                    map.insert("id".to_owned(), ReportCellValue::Text(entry.id.to_string()));
+                    map.insert("code".to_owned(), ReportCellValue::Text(entry.code));
+                    map.insert("title".to_owned(), ReportCellValue::Text(entry.title));
+                    map.insert("active".to_owned(), ReportCellValue::Bool(entry.active));
+                    for (k, v) in entry.fields {
+                        map.insert(k, json_to_report_cell(&v));
+                    }
+                    rows.push(map);
+                }
+            }
+
+            if rows.is_empty()
+                && let Some(accum) = &self.accum
+            {
+                let as_of = match spec
+                    .primary
+                    .as_of_param
+                    .as_deref()
+                    .and_then(|k| params.get(k))
+                    .and_then(|v| v.as_str())
+                    .map(BusinessDate::parse)
+                {
+                    Some(Ok(d)) => d,
+                    Some(Err(e)) => {
+                        return Err(ProblemDetails::from_code(
+                            "aifina.reporting.invalid_date",
+                            e.to_string(),
+                        )
+                        .with_status(422));
+                    }
+                    None => BusinessDate::new(2099, 12, 31).map_err(|e| {
+                        ProblemDetails::from_code("aifina.reporting.invalid_date", e.to_string())
+                    })?,
+                };
+                let balances = accum
+                    .query_balances(
+                        ctx,
+                        AccumulationBalanceQuery {
+                            register_key: entity.to_owned(),
+                            as_of,
+                            dimension_filter: BTreeMap::new(),
+                        },
+                    )
+                    .await?;
+                for b in balances {
+                    let mut map = BTreeMap::new();
+                    for (k, v) in b.dimensions {
+                        map.insert(k, ReportCellValue::Text(v));
+                    }
+                    for (k, v) in b.qty_balances {
+                        map.insert(k, ReportCellValue::Int(v.raw()));
+                    }
+                    for (k, v) in b.money_balances {
+                        map.insert(k, ReportCellValue::Int(v.minor));
+                    }
+                    rows.push(map);
+                }
+            }
+
+            if let Some(filter) = &spec.filter {
+                rows.retain(|r| eval_dsl_filter(filter, r, &params));
+            }
+
+            let mut columns: Vec<String> = Vec::new();
+            for g in &spec.group_by {
+                if !columns.contains(&g.field) {
+                    columns.push(g.field.clone());
+                }
+            }
+            for a in &spec.aggregates {
+                if !columns.contains(&a.output_key) {
+                    columns.push(a.output_key.clone());
+                }
+            }
+
+            let mut out_rows: Vec<ReportResultRow> = if !spec.group_by.is_empty()
+                || !spec.aggregates.is_empty()
+            {
+                let mut groups: BTreeMap<Vec<String>, Vec<&BTreeMap<String, ReportCellValue>>> =
+                    BTreeMap::new();
+                for r in &rows {
+                    let key: Vec<String> = spec
+                        .group_by
+                        .iter()
+                        .map(|g| cell_sort_key(r.get(&g.field)))
+                        .collect();
+                    groups.entry(key).or_default().push(r);
+                }
+                let mut grouped = Vec::with_capacity(groups.len());
+                for items in groups.into_values() {
+                    let Some(first) = items.first() else {
+                        continue;
+                    };
+                    let mut cells = BTreeMap::new();
+                    for g in &spec.group_by {
+                        cells.insert(
+                            g.field.clone(),
+                            first.get(&g.field).cloned().unwrap_or(ReportCellValue::Null),
+                        );
+                    }
+                    for agg in &spec.aggregates {
+                        let val = compute_dsl_aggregate(agg, &items)?;
+                        cells.insert(agg.output_key.clone(), val);
+                    }
+                    grouped.push(ReportResultRow { cells });
+                }
+                grouped
+            } else {
+                rows.into_iter()
+                    .map(|cells| ReportResultRow { cells })
+                    .collect()
+            };
+
+            let limit = usize::try_from(spec.max_rows.max(1)).unwrap_or(500);
+            out_rows.truncate(limit);
+
+            Ok(ReportResultSet {
+                report_key: spec.query_key.clone(),
+                columns,
+                rows: out_rows,
+                totals: BTreeMap::new(),
+            })
         })
     }
 }
 
-/// In-memory printable document renderer producing deterministic SHA-256 receipts.
+fn json_to_report_cell(v: &serde_json::Value) -> ReportCellValue {
+    match v {
+        serde_json::Value::Null => ReportCellValue::Null,
+        serde_json::Value::Bool(b) => ReportCellValue::Bool(*b),
+        serde_json::Value::Number(n) => n
+            .as_i64()
+            .map_or_else(|| ReportCellValue::Text(n.to_string()), ReportCellValue::Int),
+        serde_json::Value::String(s) => ReportCellValue::Text(s.clone()),
+        other => ReportCellValue::Text(other.to_string()),
+    }
+}
+
+fn cell_sort_key(cell: Option<&ReportCellValue>) -> String {
+    match cell {
+        Some(ReportCellValue::Text(s)) => s.clone(),
+        Some(ReportCellValue::Int(i)) => i.to_string(),
+        Some(ReportCellValue::Bool(b)) => b.to_string(),
+        Some(ReportCellValue::Date(d)) => d.to_string(),
+        Some(ReportCellValue::Money(m)) => m.minor.to_string(),
+        Some(ReportCellValue::Qty(q)) => q.raw().to_string(),
+        Some(ReportCellValue::Null) | None => String::new(),
+    }
+}
+
+fn cell_as_i128(cell: Option<&ReportCellValue>) -> Option<i128> {
+    match cell {
+        Some(ReportCellValue::Int(i)) => Some(i128::from(*i)),
+        Some(ReportCellValue::Money(m)) => Some(i128::from(m.minor)),
+        Some(ReportCellValue::Qty(q)) => Some(i128::from(q.raw())),
+        _ => None,
+    }
+}
+
+fn resolve_filter_value(
+    fv: &erp_sdk_metadata::FilterValue,
+    params: &BTreeMap<String, serde_json::Value>,
+) -> ReportCellValue {
+    match fv {
+        erp_sdk_metadata::FilterValue::Text(s) => ReportCellValue::Text(s.clone()),
+        erp_sdk_metadata::FilterValue::Int64(i) => ReportCellValue::Int(*i),
+        erp_sdk_metadata::FilterValue::Bool(b) => ReportCellValue::Bool(*b),
+        erp_sdk_metadata::FilterValue::Date(d) => ReportCellValue::Date(*d),
+        erp_sdk_metadata::FilterValue::Param(name) => params
+            .get(name)
+            .map_or(ReportCellValue::Null, json_to_report_cell),
+        erp_sdk_metadata::FilterValue::Null => ReportCellValue::Null,
+    }
+}
+
+fn eval_dsl_filter(
+    expr: &erp_sdk_metadata::FilterExpr,
+    row: &BTreeMap<String, ReportCellValue>,
+    params: &BTreeMap<String, serde_json::Value>,
+) -> bool {
+    use erp_sdk_metadata::{CompareOp, FilterExpr};
+    match expr {
+        FilterExpr::And { items } => items.iter().all(|i| eval_dsl_filter(i, row, params)),
+        FilterExpr::Or { items } => items.iter().any(|i| eval_dsl_filter(i, row, params)),
+        FilterExpr::Not { item } => !eval_dsl_filter(item, row, params),
+        FilterExpr::Compare { field, cmp, values } => {
+            let lhs = row.get(&field.field).unwrap_or(&ReportCellValue::Null);
+            match cmp {
+                CompareOp::IsNull => matches!(lhs, ReportCellValue::Null),
+                CompareOp::IsNotNull => !matches!(lhs, ReportCellValue::Null),
+                CompareOp::Eq => values
+                    .first()
+                    .is_some_and(|v| lhs == &resolve_filter_value(v, params)),
+                CompareOp::Ne => values
+                    .first()
+                    .is_some_and(|v| lhs != &resolve_filter_value(v, params)),
+                CompareOp::In => values
+                    .iter()
+                    .any(|v| lhs == &resolve_filter_value(v, params)),
+                CompareOp::Contains => values.first().is_some_and(|v| {
+                    let rhs = resolve_filter_value(v, params);
+                    cell_sort_key(Some(lhs))
+                        .to_lowercase()
+                        .contains(&cell_sort_key(Some(&rhs)).to_lowercase())
+                }),
+                CompareOp::Lt | CompareOp::Lte | CompareOp::Gt | CompareOp::Gte => {
+                    let Some(v) = values.first() else {
+                        return false;
+                    };
+                    let rhs = resolve_filter_value(v, params);
+                    let ord = match (cell_as_i128(Some(lhs)), cell_as_i128(Some(&rhs))) {
+                        (Some(a), Some(b)) => a.cmp(&b),
+                        _ => cell_sort_key(Some(lhs)).cmp(&cell_sort_key(Some(&rhs))),
+                    };
+                    match cmp {
+                        CompareOp::Lt => ord.is_lt(),
+                        CompareOp::Lte => ord.is_le(),
+                        CompareOp::Gt => ord.is_gt(),
+                        CompareOp::Gte => ord.is_ge(),
+                        _ => false,
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn compute_dsl_aggregate(
+    agg: &erp_sdk_metadata::AggregateSpec,
+    rows: &[&BTreeMap<String, ReportCellValue>],
+) -> Result<ReportCellValue, ProblemDetails> {
+    use erp_sdk_metadata::QueryAggregateOp;
+    match agg.op {
+        QueryAggregateOp::Count => {
+            let cnt = i64::try_from(rows.len()).map_err(|_| {
+                ProblemDetails::from_code("aifina.reporting.overflow", "count overflow")
+            })?;
+            Ok(ReportCellValue::Int(cnt))
+        }
+        QueryAggregateOp::Sum => {
+            let mut sum: i128 = 0;
+            for r in rows {
+                if let Some(v) = cell_as_i128(r.get(&agg.field.field)) {
+                    sum = sum.checked_add(v).ok_or_else(|| {
+                        ProblemDetails::from_code("aifina.reporting.overflow", "sum overflow")
+                    })?;
+                }
+            }
+            let out = i64::try_from(sum).map_err(|_| {
+                ProblemDetails::from_code("aifina.reporting.overflow", "sum exceeds i64")
+            })?;
+            Ok(ReportCellValue::Int(out))
+        }
+        QueryAggregateOp::Min => {
+            let mut min: Option<i128> = None;
+            for r in rows {
+                if let Some(v) = cell_as_i128(r.get(&agg.field.field)) {
+                    min = Some(min.map_or(v, |m| m.min(v)));
+                }
+            }
+            match min {
+                Some(v) => Ok(ReportCellValue::Int(i64::try_from(v).map_err(|_| {
+                    ProblemDetails::from_code("aifina.reporting.overflow", "min exceeds i64")
+                })?)),
+                None => Ok(ReportCellValue::Null),
+            }
+        }
+        QueryAggregateOp::Max => {
+            let mut max: Option<i128> = None;
+            for r in rows {
+                if let Some(v) = cell_as_i128(r.get(&agg.field.field)) {
+                    max = Some(max.map_or(v, |m| m.max(v)));
+                }
+            }
+            match max {
+                Some(v) => Ok(ReportCellValue::Int(i64::try_from(v).map_err(|_| {
+                    ProblemDetails::from_code("aifina.reporting.overflow", "max exceeds i64")
+                })?)),
+                None => Ok(ReportCellValue::Null),
+            }
+        }
+    }
+}
+
+/// In-memory printable document renderer verifying document presence and emitting SHA-256 receipts.
 #[derive(Default)]
 pub struct InMemoryPrintRenderer {
+    documents: Option<std::sync::Arc<InMemoryDocumentStore>>,
     rendered: RwLock<Vec<PrintRenderReceipt>>,
 }
 
 impl InMemoryPrintRenderer {
+    /// Connects this renderer to `documents` so missing/cross-org documents fail with 404.
+    #[must_use]
+    pub fn with_documents(documents: std::sync::Arc<InMemoryDocumentStore>) -> Self {
+        Self {
+            documents: Some(documents),
+            rendered: RwLock::new(Vec::new()),
+        }
+    }
+
     /// Returns all print receipts emitted so far.
     #[must_use]
     pub fn rendered(&self) -> Vec<PrintRenderReceipt> {
@@ -1936,9 +2750,24 @@ impl PrintFormPort for InMemoryPrintRenderer {
         request: PrintRenderRequest,
     ) -> BoxFuture<'a, Result<PrintRenderReceipt, ProblemDetails>> {
         Box::pin(async move {
+            let doc_summary = if let Some(docs) = &self.documents {
+                let doc = docs
+                    .get_document(ctx, &request.document_id)
+                    .await?
+                    .ok_or_else(|| {
+                        ProblemDetails::from_code(
+                            "aifina.document.not_found",
+                            format!("document `{}` not found for printing", request.document_id),
+                        )
+                        .with_status(404)
+                    })?;
+                format!("{}|{}|{}", doc.number, doc.doc_kind, doc.total.minor)
+            } else {
+                request.document_id.to_string()
+            };
             let payload = format!(
                 "{}|{}|{}|{:?}",
-                ctx.org_id, request.template_key, request.document_id, request.format
+                ctx.org_id, request.template_key, doc_summary, request.format
             );
             let digest = hex::encode(Sha256::digest(payload.as_bytes()));
             let receipt = PrintRenderReceipt {
