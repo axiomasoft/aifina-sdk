@@ -59,13 +59,13 @@ undocumented_unsafe_blocks = "deny"
 # Pinned Dependencies (`default-features = false`; zero DB/PG/Axum/Tokio)
 # -----------------------------------------------------------------------------
 [workspace.dependencies]
-erp-sdk-core          = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "511958736b763bfd4de1c0f1e07f78c2e8297cb6", default-features = false }
-erp-sdk-ports         = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "511958736b763bfd4de1c0f1e07f78c2e8297cb6", default-features = false }
-erp-sdk-authz         = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "511958736b763bfd4de1c0f1e07f78c2e8297cb6", default-features = false }
-erp-sdk-runtime       = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "511958736b763bfd4de1c0f1e07f78c2e8297cb6", default-features = false }
-erp-sdk-metadata      = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "511958736b763bfd4de1c0f1e07f78c2e8297cb6", default-features = false }
-erp-sdk-workflow      = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "511958736b763bfd4de1c0f1e07f78c2e8297cb6", default-features = false }
-erp-sdk-content-watch = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "511958736b763bfd4de1c0f1e07f78c2e8297cb6", default-features = false }
+erp-sdk-core          = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "870f4b61b9e0b43d55706da7eb1c4eab37d1e391", default-features = false }
+erp-sdk-ports         = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "870f4b61b9e0b43d55706da7eb1c4eab37d1e391", default-features = false }
+erp-sdk-authz         = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "870f4b61b9e0b43d55706da7eb1c4eab37d1e391", default-features = false }
+erp-sdk-runtime       = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "870f4b61b9e0b43d55706da7eb1c4eab37d1e391", default-features = false }
+erp-sdk-metadata      = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "870f4b61b9e0b43d55706da7eb1c4eab37d1e391", default-features = false }
+erp-sdk-workflow      = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "870f4b61b9e0b43d55706da7eb1c4eab37d1e391", default-features = false }
+erp-sdk-content-watch = { git = "https://github.com/axiomasoft/erp-sdk.git", rev = "870f4b61b9e0b43d55706da7eb1c4eab37d1e391", default-features = false }
 
 aifina-sdk-contracts  = { path = "crates/contracts", default-features = false }
 aifina-sdk-metadata   = { path = "crates/metadata", default-features = false }
@@ -95,5 +95,6 @@ serde            = { version = "1.0", default-features = false, features = ["der
 serde_json       = { version = "1.0", default-features = false, features = ["std", "preserve_order"] }
 sha2             = { version = "0.11.3", default-features = false }
 thiserror        = { version = "2.0", default-features = false, features = ["std"] }
+toml = "0.8"
 tracing          = { version = "0.1", default-features = false, features = ["std"] }
 twox-hash        = { version = "2.1.5", default-features = false, features = ["xxhash3_64"] }

@@ -11,6 +11,8 @@ pub mod ecosystem;
 pub mod extended;
 pub mod ids;
 pub mod operations;
+mod optional;
+pub use optional::OPTIONAL_DOMAIN_METHODS;
 pub mod problem;
 
 pub use ecosystem::{
@@ -35,7 +37,8 @@ pub use catalogs::{
     StockBalanceRow, StockCatalogPort, StockItemRecord, WarehouseRecord,
 };
 pub use documents::{
-    DocumentDraft, DocumentLinkRecord, DocumentQuery, DocumentRecord, DocumentStorePort,
+    DocumentDraft, DocumentLinkRecord, DocumentQuery, DocumentRecord, DocumentStatusTransition,
+    DocumentStorePort,
 };
 pub use extended::{
     CalculationRegisterPort, CalculationRegisterRecord, DocumentDerivationLink,

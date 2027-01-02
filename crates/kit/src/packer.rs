@@ -11,8 +11,8 @@ use std::fs;
 use std::path::Path;
 
 use aifina_sdk_contracts::{
-    CONSUMER_BASELINE_REV, UPSTREAM_ERP_SDK_CRATE_VERSION, UPSTREAM_ERP_SDK_KIT_LABEL,
-    UPSTREAM_ERP_SDK_REV,
+    CONSUMER_BASELINE_REV, RESOLVED_ERP_SDK_REV, UPSTREAM_ERP_SDK_CRATE_VERSION,
+    UPSTREAM_ERP_SDK_KIT_LABEL,
 };
 use erp_sdk_core::canonicalize_jcs_string;
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,11 @@ pub const PACK_FILE_LIST: &[(&str, KitComponent, &str)] = &[
     ),
     (
         "crates/contracts/Cargo.toml",
+        KitComponent::PackageSource,
+        "Apache-2.0",
+    ),
+    (
+        "crates/contracts/build.rs",
         KitComponent::PackageSource,
         "Apache-2.0",
     ),
@@ -777,6 +782,23 @@ pub fn pack_a2_kit_from_repo(
                 DEFAULT_RECOVERY_PATH,
             )
         })?;
+        // A prebuilt packer must never label a different checkout with its own pins.
+        let expected: Option<&[u8]> = match *rel {
+            "Cargo.toml" => Some(include_bytes!("../../../Cargo.toml")),
+            "Cargo.lock" => Some(include_bytes!("../../../Cargo.lock")),
+            "versions.toml" => Some(include_bytes!("../../../versions.toml")),
+            _ => None,
+        };
+        if expected.is_some_and(|reference| reference != bytes) {
+            return Err(KitError::new(
+                "aifina.kit.release_mismatch",
+                "packer",
+                *rel,
+                component.default_owner(),
+                "release inputs differ from the packer build",
+                "Build the kit packer from the selected source release",
+            ));
+        }
         items.push((
             (*rel).to_owned(),
             *component,
@@ -799,7 +821,7 @@ pub fn pack_a2_kit_from_repo(
         previous_release: "A1".to_owned(),
         target_triple: DEFAULT_TARGET_TRIPLE.to_owned(),
         language: "rust".to_owned(),
-        erp_sdk_rev: UPSTREAM_ERP_SDK_REV.to_owned(),
+        erp_sdk_rev: RESOLVED_ERP_SDK_REV.to_owned(),
         erp_sdk_crate_version: UPSTREAM_ERP_SDK_CRATE_VERSION.to_owned(),
         erp_sdk_kit_label: UPSTREAM_ERP_SDK_KIT_LABEL.to_owned(),
         consumer_baseline_rev: CONSUMER_BASELINE_REV.to_owned(),

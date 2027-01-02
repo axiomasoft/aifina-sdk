@@ -88,6 +88,14 @@ fn g39b_exported_sdk_package_inputs_match_baseline_and_client()
     };
     let report = verify_sdk_package_inputs(&inputs)?;
     assert_eq!(
+        report.details["upstreamErpSdk"]["rev"],
+        aifina_sdk_contracts::RESOLVED_ERP_SDK_REV
+    );
+    assert_eq!(
+        report.details["salesOrderContractErpSdkRev"],
+        aifina_sdk_contracts::UPSTREAM_ERP_SDK_REV
+    );
+    assert_eq!(
         report.openapi_sha256,
         "e2ba83cb7a2a93896bdddf09da84ab6506c11479edc20ba1231f1db07f4c8220"
     );
@@ -145,6 +153,10 @@ fn g39b_two_builds_produce_identical_payload_independent_of_signature()
     let a = pack_a2_kit_from_repo(&root, "axioma-release-signer", "builder-a-sig", "1.99.1")?;
     let b = pack_a2_kit_from_repo(&root, "axioma-release-signer", "builder-b-sig", "1.99.1")?;
 
+    assert_eq!(
+        a.manifest.profile.erp_sdk_rev,
+        aifina_sdk_contracts::RESOLVED_ERP_SDK_REV
+    );
     let cmp = compare_packed_artifacts(&a, &b);
     assert!(cmp.entries_identical);
     assert!(cmp.payload_digest_identical);
@@ -158,6 +170,7 @@ fn g39b_two_builds_produce_identical_payload_independent_of_signature()
     // Confirm tar extraction round-trips cleanly and no private refs or empty rights exist.
     let files = extract_and_verify_canonical_tar(&a.archive_bytes)?;
     assert_eq!(files.len(), a.manifest.entry_count);
+    assert!(files.contains_key("crates/contracts/build.rs"));
     assert!(files.contains_key("sdk-package-report.json"));
     assert!(files.contains_key("contracts/upstream-g38/shared-index-v1.json"));
     assert!(files.contains_key(PUBLIC_OPENAPI_PATH));
