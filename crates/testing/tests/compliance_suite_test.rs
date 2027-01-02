@@ -68,12 +68,12 @@ fn failed_transaction_preserves_concurrent_writes() -> Result<(), Box<dyn std::e
     };
     let original = block_on_sync(docs.save_draft(&ctx, draft.clone()))?;
     let failing = PostingTransaction {
-        transition_status: Some(DocumentStatusTransition {
-            document_id: original.id.clone(),
-            expected_status: original.status,
-            expected_version: original.version,
-            next_status: DocumentStatus::Validated,
-        }),
+        transition_status: Some(DocumentStatusTransition::new(
+            original.id.clone(),
+            original.status,
+            original.version,
+            DocumentStatus::Validated,
+        )),
         accumulation_deltas: vec![(
             original.id.clone(),
             date,
@@ -132,19 +132,19 @@ fn failed_transaction_preserves_concurrent_writes() -> Result<(), Box<dyn std::e
     let race_draft = block_on_sync(docs.save_draft(&ctx, draft))?;
     let validated = block_on_sync(docs.transition_status(
         &ctx,
-        aifina_sdk_domain::DocumentStatusTransition {
-            document_id: race_draft.id.clone(),
-            expected_status: DocumentStatus::Draft,
-            expected_version: race_draft.version,
-            next_status: DocumentStatus::Validated,
-        },
+        DocumentStatusTransition::new(
+            race_draft.id.clone(),
+            DocumentStatus::Draft,
+            race_draft.version,
+            DocumentStatus::Validated,
+        ),
     ))?;
-    let post = aifina_sdk_domain::DocumentStatusTransition {
-        document_id: validated.id.clone(),
-        expected_status: DocumentStatus::Validated,
-        expected_version: validated.version,
-        next_status: DocumentStatus::Posted,
-    };
+    let post = DocumentStatusTransition::new(
+        validated.id.clone(),
+        DocumentStatus::Validated,
+        validated.version,
+        DocumentStatus::Posted,
+    );
     let race_barrier = Barrier::new(2);
     let (r1, r2) = std::thread::scope(|scope| {
         let t1 = scope.spawn(|| {

@@ -579,12 +579,7 @@ fn transition(
     expected_version: u32,
     next_status: DocumentStatus,
 ) -> DocumentStatusTransition {
-    DocumentStatusTransition {
-        document_id: id.clone(),
-        expected_status,
-        expected_version,
-        next_status,
-    }
+    DocumentStatusTransition::new(id.clone(), expected_status, expected_version, next_status)
 }
 
 fn check_error<T>(
@@ -638,6 +633,12 @@ async fn check_document_cas(
 
     for (case, tr, status, code) in [
         (
+            "wrong document kind",
+            transition(id, Draft, 1, Validated).with_expected_doc_kind("comp.other_doc"),
+            404,
+            Some("aifina.document.not_found"),
+        ),
+        (
             "illegal transition",
             transition(id, Draft, 1, Posted),
             409,
@@ -665,6 +666,20 @@ async fn check_document_cas(
         check_error(docs.transition_status(a, tr).await, status, code, case)?;
         check_unchanged(p, &original, case).await?;
     }
+
+    let wrong_kind = PostingTransaction {
+        transition_status: Some(
+            transition(id, Draft, 2, Validated).with_expected_doc_kind("comp.other_doc"),
+        ),
+        ..PostingTransaction::default()
+    };
+    check_error(
+        p.tx_manager.commit_atomic(a, wrong_kind).await,
+        404,
+        Some("aifina.document.not_found"),
+        "kind mismatch must hide version conflicts",
+    )?;
+    check_unchanged(p, &original, "transaction kind mismatch").await?;
 
     let update = DocumentDraft {
         expected_version: Some(1),

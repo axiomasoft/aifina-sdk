@@ -1,21 +1,25 @@
-//! High-level document posting and reversal orchestrator over domain ports and atomic `DomainTx`.
+//! High-level document lifecycle orchestration over domain ports and atomic `DomainTx`.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 use aifina_sdk_domain::ids::JournalEntryId;
 use aifina_sdk_domain::{
-    DocumentDerivationPort, DocumentLinkRecord, DocumentRecord, DocumentStatusTransition,
-    DocumentStorePort, DomainTxManagerPort, PostingTransaction,
+    DocumentDerivationPort, DocumentRecord, DocumentStatusTransition, DocumentStorePort,
+    DomainTxManagerPort, PostingTransaction,
 };
 use erp_sdk_core::{
     BusinessDate, DocumentId, EventEnvelope, EventKind, EventMetadata, ProblemDetails, TenantCtx,
 };
-use erp_sdk_ports::EventPublisher;
 use erp_sdk_workflow::{
-    DocumentPostingHook, DocumentStatus, OptionalCapabilityGuard, PostingCommitPlan, PostingContext,
+    ApprovalGraph, DocumentPostingHook, DocumentStatus, OptionalCapabilityGuard,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+mod posting;
+
+pub use posting::PostedDocumentReceipt;
+use posting::{build_posting_plan, posting_ctx, posting_transaction};
 
 fn missing_receipt_document() -> ProblemDetails {
     ProblemDetails::from_code(
@@ -25,32 +29,15 @@ fn missing_receipt_document() -> ProblemDetails {
     .with_status(500)
 }
 
-/// Receipt produced by [`DocumentLifecycleEngine::post_document`] or `reverse_document`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PostedDocumentReceipt {
-    /// Updated document record.
-    pub document: DocumentRecord,
-    /// Committed journal entry ID (if the plan emitted ledger legs).
-    pub journal_entry_id: Option<JournalEntryId>,
-    /// Number of accumulation register deltas recorded.
-    pub accumulation_delta_count: usize,
-    /// Number of info register writes recorded.
-    pub info_write_count: usize,
-    /// Number of cross-document links recorded.
-    pub link_count: usize,
-}
-
-/// Orchestrates document validation, hook-driven posting plans, balanced GL entries,
-/// accumulation/info register updates, document links, lifecycle events, and reversals.
-///
-/// Posting and reversal execute atomically through the required [`DomainTxManagerPort`],
-/// committing document, GL, registers, links and outbox as one unit.
+/// Orchestrates document validation, approval, posting and reversal.
+/// Each transition commits the document, ledger, registers, links and outbox
+/// atomically through [`DomainTxManagerPort`].
 pub struct DocumentLifecycleEngine {
     documents: Arc<dyn DocumentStorePort>,
     tx_manager: Arc<dyn DomainTxManagerPort>,
-    events: Arc<dyn EventPublisher>,
     derivations: Option<Arc<dyn DocumentDerivationPort>>,
+    approval_routes: BTreeMap<String, ApprovalGraph>,
+    expected_doc_kind: Option<String>,
     capability_guard: Option<Arc<RwLock<OptionalCapabilityGuard>>>,
     clock_fn: Arc<dyn Fn() -> i64 + Send + Sync>,
     hooks: RwLock<Vec<Arc<dyn DocumentPostingHook>>>,
@@ -58,17 +45,18 @@ pub struct DocumentLifecycleEngine {
 
 impl DocumentLifecycleEngine {
     /// Constructs a lifecycle engine backed by an atomic [`DomainTxManagerPort`].
+    /// Lifecycle events are enqueued exactly once through the transaction's durable outbox.
     #[must_use]
     pub fn new(
         documents: Arc<dyn DocumentStorePort>,
         tx_manager: Arc<dyn DomainTxManagerPort>,
-        events: Arc<dyn EventPublisher>,
     ) -> Self {
         Self {
             documents,
             tx_manager,
-            events,
             derivations: None,
+            approval_routes: BTreeMap::new(),
+            expected_doc_kind: None,
             capability_guard: None,
             clock_fn: Arc::new(|| 0),
             hooks: RwLock::new(Vec::new()),
@@ -89,7 +77,27 @@ impl DocumentLifecycleEngine {
         self
     }
 
-    /// Injects a monotonic wall-clock function for event timestamps (epoch milliseconds).
+    /// Requires approval before posting documents of the configured kinds.
+    #[must_use]
+    pub fn with_approval_routes(mut self, routes: BTreeMap<String, ApprovalGraph>) -> Self {
+        self.approval_routes = routes;
+        self
+    }
+
+    /// Returns the approval graph registered for a document kind.
+    #[must_use]
+    pub fn approval_route_for(&self, doc_kind: &str) -> Option<&ApprovalGraph> {
+        self.approval_routes.get(doc_kind)
+    }
+
+    /// Restricts both document reads and atomic transitions to one document kind.
+    #[must_use]
+    pub fn with_expected_doc_kind(mut self, doc_kind: impl Into<String>) -> Self {
+        self.expected_doc_kind = Some(doc_kind.into());
+        self
+    }
+
+    /// Supplies UTC epoch milliseconds for lifecycle events.
     #[must_use]
     pub fn with_clock(mut self, clock_fn: Arc<dyn Fn() -> i64 + Send + Sync>) -> Self {
         self.clock_fn = clock_fn;
@@ -121,27 +129,236 @@ impl DocumentLifecycleEngine {
         Ok(())
     }
 
-    /// Validates, executes matching posting hooks, commits balanced GL + registers + links,
-    /// transitions document to `Posted`, and publishes `aifina.document.posted`.
-    pub async fn post_document(
+    async fn load_checked_doc(
         &self,
         ctx: &TenantCtx,
         document_id: &DocumentId,
-        idempotency_key: &str,
-    ) -> Result<PostedDocumentReceipt, ProblemDetails> {
+        expected_version: u32,
+        next_status: DocumentStatus,
+        check_approval_before_matrix: bool,
+    ) -> Result<DocumentRecord, ProblemDetails> {
+        if expected_version == 0 {
+            return Err(ProblemDetails::from_code(
+                "aifina.validation.invalid_version",
+                "expectedVersion must be greater than zero",
+            )
+            .with_status(422));
+        }
+        let kind = self.expected_doc_kind.as_deref();
         let doc = self
             .documents
             .get_document(ctx, document_id)
             .await?
+            .filter(|doc| kind.is_none_or(|k| doc.doc_kind == k))
             .ok_or_else(|| {
-                ProblemDetails::from_code(
-                    "aifina.document.not_found",
-                    format!("document `{document_id}` not found"),
-                )
-                .with_status(404)
+                ProblemDetails::from_code("aifina.document.not_found", "document not found")
+                    .with_status(404)
             })?;
+        if doc.version != expected_version {
+            return Err(ProblemDetails::from_code(
+                "aifina.concurrency.version_conflict",
+                "document version changed",
+            )
+            .with_status(409));
+        }
+        if check_approval_before_matrix
+            && next_status == DocumentStatus::Posted
+            && self.approval_routes.contains_key(&doc.doc_kind)
+            && doc.status != DocumentStatus::Approved
+        {
+            return Err(ProblemDetails::from_code(
+                "aifina.workflow.approval_required",
+                "document must be approved before posting",
+            )
+            .with_status(409));
+        }
+        doc.status.transition_to(next_status)?;
+        Ok(doc)
+    }
 
-        doc.status.transition_to(DocumentStatus::Posted)?;
+    fn matching_hooks(
+        &self,
+        doc_kind: &str,
+    ) -> Result<Vec<Arc<dyn DocumentPostingHook>>, ProblemDetails> {
+        let hooks = self.hooks.read().map_err(|_| {
+            ProblemDetails::from_code("aifina.infra.lock_poisoned", "posting hook lock poisoned")
+                .with_status(500)
+        })?;
+        Ok(hooks
+            .iter()
+            .filter(|h| h.doc_kinds().iter().any(|k| k == doc_kind))
+            .cloned()
+            .collect())
+    }
+
+    fn status_transition(
+        &self,
+        doc: &DocumentRecord,
+        version: u32,
+        next: DocumentStatus,
+    ) -> DocumentStatusTransition {
+        let mut transition =
+            DocumentStatusTransition::new(doc.id.clone(), doc.status, version, next);
+        transition.expected_doc_kind = self.expected_doc_kind.clone();
+        transition
+    }
+
+    async fn commit_transition(
+        &self,
+        ctx: &TenantCtx,
+        transition: DocumentStatusTransition,
+        event_type: &str,
+        payload: serde_json::Value,
+        mut tx: PostingTransaction,
+    ) -> Result<(DocumentRecord, Option<JournalEntryId>), ProblemDetails> {
+        let meta = EventMetadata::from_tenant_ctx(
+            ctx,
+            event_type,
+            1,
+            EventKind::Integration,
+            "aifina-sdk-workflow",
+            (self.clock_fn)(),
+        );
+        let event_env = EventEnvelope::new_from_typed(meta, &payload)?;
+        tx.transition_status = Some(transition);
+        tx.outbox_events.push(event_env);
+        let receipt = self.tx_manager.commit_atomic(ctx, tx).await?;
+        let updated = receipt.document.ok_or_else(missing_receipt_document)?;
+        Ok((updated, receipt.journal_entry_id))
+    }
+
+    async fn transition_simple(
+        &self,
+        ctx: &TenantCtx,
+        document_id: &DocumentId,
+        expected_version: u32,
+        next_status: DocumentStatus,
+        event_type: &str,
+        run_before_validate: bool,
+    ) -> Result<DocumentRecord, ProblemDetails> {
+        let doc = self
+            .load_checked_doc(ctx, document_id, expected_version, next_status, false)
+            .await?;
+        if run_before_validate {
+            let posting_ctx = posting_ctx(ctx, &doc);
+            for hook in self.matching_hooks(&doc.doc_kind)? {
+                hook.before_validate(&posting_ctx).await?;
+            }
+        }
+        let (updated, _) = self
+            .commit_transition(
+                ctx,
+                self.status_transition(&doc, expected_version, next_status),
+                event_type,
+                json!({"documentId": doc.id, "docKind": doc.doc_kind}),
+                PostingTransaction::default(),
+            )
+            .await?;
+        Ok(updated)
+    }
+
+    /// Runs validation hooks and marks a draft as validated.
+    pub async fn validate_document(
+        &self,
+        ctx: &TenantCtx,
+        document_id: &DocumentId,
+        expected_version: u32,
+    ) -> Result<DocumentRecord, ProblemDetails> {
+        self.transition_simple(
+            ctx,
+            document_id,
+            expected_version,
+            DocumentStatus::Validated,
+            "aifina.document.validated",
+            true,
+        )
+        .await
+    }
+
+    /// Submits a validated document for approval.
+    pub async fn submit_for_approval(
+        &self,
+        ctx: &TenantCtx,
+        document_id: &DocumentId,
+        expected_version: u32,
+    ) -> Result<DocumentRecord, ProblemDetails> {
+        self.transition_simple(
+            ctx,
+            document_id,
+            expected_version,
+            DocumentStatus::InApproval,
+            "aifina.document.submitted_for_approval",
+            false,
+        )
+        .await
+    }
+
+    /// Records approval of a submitted document.
+    pub async fn approve_document(
+        &self,
+        ctx: &TenantCtx,
+        document_id: &DocumentId,
+        expected_version: u32,
+    ) -> Result<DocumentRecord, ProblemDetails> {
+        self.transition_simple(
+            ctx,
+            document_id,
+            expected_version,
+            DocumentStatus::Approved,
+            "aifina.document.approved",
+            false,
+        )
+        .await
+    }
+
+    /// Returns a document to draft for editing.
+    pub async fn return_to_draft(
+        &self,
+        ctx: &TenantCtx,
+        document_id: &DocumentId,
+        expected_version: u32,
+    ) -> Result<DocumentRecord, ProblemDetails> {
+        self.transition_simple(
+            ctx,
+            document_id,
+            expected_version,
+            DocumentStatus::Draft,
+            "aifina.document.returned_to_draft",
+            false,
+        )
+        .await
+    }
+
+    /// Archives a document as a read-only record.
+    pub async fn archive_document(
+        &self,
+        ctx: &TenantCtx,
+        document_id: &DocumentId,
+        expected_version: u32,
+    ) -> Result<DocumentRecord, ProblemDetails> {
+        self.transition_simple(
+            ctx,
+            document_id,
+            expected_version,
+            DocumentStatus::Archived,
+            "aifina.document.archived",
+            false,
+        )
+        .await
+    }
+
+    /// Commits the validated posting plan and the document status atomically.
+    pub async fn post_document(
+        &self,
+        ctx: &TenantCtx,
+        document_id: &DocumentId,
+        expected_version: u32,
+        idempotency_key: &str,
+    ) -> Result<PostedDocumentReceipt, ProblemDetails> {
+        let next_status = DocumentStatus::Posted;
+        let doc = self
+            .load_checked_doc(ctx, document_id, expected_version, next_status, true)
+            .await?;
 
         if let Some(guard) = &self.capability_guard {
             let guard_read = guard.read().map_err(|_| {
@@ -151,120 +368,24 @@ impl DocumentLifecycleEngine {
             guard_read.check_create(doc.required_capability.as_deref())?;
         }
 
-        let matching_hooks = self
-            .hooks
-            .read()
-            .map_err(|_| {
-                ProblemDetails::from_code("aifina.infra.lock_poisoned", "hook lock poisoned")
-                    .with_status(500)
-            })?
-            .iter()
-            .filter(|h| h.doc_kinds().iter().any(|k| k == &doc.doc_kind))
-            .cloned()
-            .collect::<Vec<_>>();
-
-        let posting_ctx = PostingContext {
-            tenant_ctx: ctx.clone(),
-            document_id: doc.id.clone(),
-            doc_kind: doc.doc_kind.clone(),
-            economic_date: doc.economic_date,
-            payload: json!({
-                "header": doc.header,
-                "lines": doc.lines,
-                "partyId": doc.party_id,
-                "currency": doc.currency,
-                "total": doc.total,
-            }),
-        };
-
-        let mut combined = PostingCommitPlan {
-            document_id: doc.id.clone(),
-            doc_kind: doc.doc_kind.clone(),
-            economic_date: doc.economic_date,
-            ledger_legs: Vec::new(),
-            accumulation_deltas: Vec::new(),
-            info_writes: Vec::new(),
-            document_links: Vec::new(),
-        };
-
-        for hook in &matching_hooks {
-            hook.before_validate(&posting_ctx).await?;
-            let delta = hook.build_posting_plan(&posting_ctx).await?;
-            combined.merge_from(delta)?;
-        }
-        combined.validate()?;
-
+        let hooks = self.matching_hooks(&doc.doc_kind)?;
+        let combined = build_posting_plan(ctx, &doc, hooks).await?;
         let accumulation_delta_count = combined.accumulation_deltas.len();
         let info_write_count = combined.info_writes.len();
         let link_count = combined.document_links.len();
-        let now_ms = (self.clock_fn)();
-
-        let meta = EventMetadata::from_tenant_ctx(
-            ctx,
-            "aifina.document.posted",
-            1,
-            EventKind::Integration,
-            "aifina-sdk-workflow",
-            now_ms,
-        );
-        let event_env = EventEnvelope::new_from_typed(
-            meta,
-            &json!({
-                "documentId": doc.id,
-                "docKind": doc.doc_kind,
-                "total": doc.total,
-            }),
-        )?;
-        let tx = PostingTransaction {
-            upsert_document: None,
-            transition_status: Some(DocumentStatusTransition {
-                document_id: doc.id.clone(),
-                expected_status: doc.status,
-                expected_version: doc.version,
-                next_status: DocumentStatus::Posted,
-            }),
-            journal_posting: if combined.ledger_legs.is_empty() {
-                None
-            } else {
-                Some((
-                    idempotency_key.to_owned(),
-                    doc.id.clone(),
-                    doc.economic_date,
-                    combined.ledger_legs,
-                ))
-            },
-            journal_reversal: None,
-            accumulation_deltas: if accumulation_delta_count > 0 {
-                vec![(
-                    doc.id.clone(),
-                    doc.economic_date,
-                    combined.accumulation_deltas,
-                )]
-            } else {
-                vec![]
-            },
-            accumulation_reversals: vec![],
-            info_writes: combined.info_writes,
-            calculation_writes: vec![],
-            document_links: combined
-                .document_links
-                .into_iter()
-                .map(|l| DocumentLinkRecord {
-                    source_id: doc.id.clone(),
-                    link_name: l.link_name,
-                    target_entity: l.target_entity,
-                    target_id: l.target_id,
-                })
-                .collect(),
-            derivation_links: vec![],
-            outbox_events: vec![event_env.clone()],
-        };
-        let receipt = self.tx_manager.commit_atomic(ctx, tx).await?;
-        let updated = receipt.document.ok_or_else(missing_receipt_document)?;
-        let _ = self.events.publish(ctx, event_env).await;
+        let tx = posting_transaction(&doc, combined, expected_version, idempotency_key);
+        let (document, journal_entry_id) = self
+            .commit_transition(
+                ctx,
+                self.status_transition(&doc, expected_version, next_status),
+                "aifina.document.posted",
+                json!({"documentId": doc.id, "docKind": doc.doc_kind, "total": doc.total}),
+                tx,
+            )
+            .await?;
         Ok(PostedDocumentReceipt {
-            document: updated,
-            journal_entry_id: receipt.journal_entry_id,
+            document,
+            journal_entry_id,
             accumulation_delta_count,
             info_write_count,
             link_count,
@@ -276,93 +397,51 @@ impl DocumentLifecycleEngine {
         &self,
         ctx: &TenantCtx,
         document_id: &DocumentId,
+        expected_version: u32,
         reversal_date: BusinessDate,
         idempotency_key: &str,
     ) -> Result<PostedDocumentReceipt, ProblemDetails> {
+        let next_status = DocumentStatus::Reversed;
         let doc = self
-            .documents
-            .get_document(ctx, document_id)
-            .await?
-            .ok_or_else(|| {
-                ProblemDetails::from_code(
-                    "aifina.document.not_found",
-                    format!("document `{document_id}` not found"),
-                )
-                .with_status(404)
-            })?;
-
-        doc.status.transition_to(DocumentStatus::Reversed)?;
-
-        let matching_hooks = self
-            .hooks
-            .read()
-            .map_err(|_| {
-                ProblemDetails::from_code("aifina.infra.lock_poisoned", "hook lock poisoned")
-                    .with_status(500)
-            })?
-            .iter()
-            .filter(|h| h.doc_kinds().iter().any(|k| k == &doc.doc_kind))
-            .cloned()
-            .collect::<Vec<_>>();
-
-        let posting_ctx = PostingContext {
-            tenant_ctx: ctx.clone(),
-            document_id: doc.id.clone(),
-            doc_kind: doc.doc_kind.clone(),
-            economic_date: reversal_date,
-            payload: json!({
-                "header": doc.header,
-                "lines": doc.lines,
-                "partyId": doc.party_id,
-                "currency": doc.currency,
-                "total": doc.total,
-            }),
-        };
-        for hook in &matching_hooks {
+            .load_checked_doc(ctx, document_id, expected_version, next_status, false)
+            .await?;
+        let mut posting_ctx = posting_ctx(ctx, &doc);
+        posting_ctx.economic_date = reversal_date;
+        for hook in self.matching_hooks(&doc.doc_kind)? {
             hook.on_unpost(&posting_ctx).await?;
         }
 
-        let original_journal = if let Some(deriv) = &self.derivations {
-            deriv.find_journal_for_document(ctx, &doc.id).await?
-        } else {
-            None
-        };
-        let now_ms = (self.clock_fn)();
-
-        let meta = EventMetadata::from_tenant_ctx(
-            ctx,
-            "aifina.document.reversed",
-            1,
-            EventKind::Integration,
-            "aifina-sdk-workflow",
-            now_ms,
-        );
-        let event_env = EventEnvelope::new_from_typed(
-            meta,
-            &json!({
-                "documentId": doc.id,
-                "reversalDate": reversal_date,
-            }),
-        )?;
+        let deriv = self.derivations.as_ref().ok_or_else(|| {
+            ProblemDetails::from_code(
+                "aifina.sdk.port_missing",
+                "DocumentDerivationPort is required to reverse a document safely",
+            )
+            .with_status(503)
+        })?;
+        let original_journal = deriv.find_journal_for_document(ctx, &doc.id).await?;
         let tx = PostingTransaction {
-            transition_status: Some(DocumentStatusTransition {
-                document_id: doc.id.clone(),
-                expected_status: doc.status,
-                expected_version: doc.version,
-                next_status: DocumentStatus::Reversed,
+            journal_reversal: original_journal.map(|id| {
+                (
+                    id,
+                    reversal_date,
+                    format!("reverse:{}:v{}:{idempotency_key}", doc.id, expected_version),
+                )
             }),
-            journal_reversal: original_journal
-                .map(|orig_id| (orig_id, reversal_date, idempotency_key.to_owned())),
             accumulation_reversals: vec![(doc.id.clone(), reversal_date)],
-            outbox_events: vec![event_env.clone()],
             ..PostingTransaction::default()
         };
-        let receipt = self.tx_manager.commit_atomic(ctx, tx).await?;
-        let updated = receipt.document.ok_or_else(missing_receipt_document)?;
-        let _ = self.events.publish(ctx, event_env).await;
+        let (document, journal_entry_id) = self
+            .commit_transition(
+                ctx,
+                self.status_transition(&doc, expected_version, next_status),
+                "aifina.document.reversed",
+                json!({"documentId": doc.id, "reversalDate": reversal_date}),
+                tx,
+            )
+            .await?;
         Ok(PostedDocumentReceipt {
-            document: updated,
-            journal_entry_id: receipt.journal_entry_id,
+            document,
+            journal_entry_id,
             accumulation_delta_count: 0,
             info_write_count: 0,
             link_count: 0,

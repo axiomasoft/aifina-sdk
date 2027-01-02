@@ -399,10 +399,15 @@ impl DomainTxManagerPort for InMemoryDomainTxManager {
 
             let mut receipt = DomainTxReceipt::default();
             let mut staged_docs = docs.clone();
+            // Reject wrong-kind transitions under lock before upsert can leak stored metadata.
+            if let Some(transition) = &tx.transition_status {
+                staged_docs.check_expected_kind(ctx, transition)?;
+            }
             if let Some(draft) = tx.upsert_document {
                 receipt.document = Some(staged_docs.save_draft(ctx, draft)?);
             }
             if let Some(transition) = tx.transition_status {
+                // Check kind, status and version together against the staged document under lock.
                 receipt.document = Some(staged_docs.transition_status(ctx, transition)?);
             }
 
