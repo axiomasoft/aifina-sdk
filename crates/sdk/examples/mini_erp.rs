@@ -826,6 +826,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_PO.to_owned(),
             economic_date: d_po,
             party_id: None,
@@ -848,6 +849,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_RECEIPT.to_owned(),
             economic_date: d_rec,
             party_id: None,
@@ -869,25 +871,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ))?;
 
     let engine = host.lifecycle_engine()?;
-    let move_to_approved = |doc_id: &DocumentId| -> Result<(), Box<dyn std::error::Error>> {
-        erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-            &ctx,
-            doc_id,
+    let move_to_approved = |mut current: DocumentRecord| -> Result<DocumentRecord, ProblemDetails> {
+        for next_status in [
             DocumentStatus::Validated,
-        ))?;
-        erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-            &ctx,
-            doc_id,
             DocumentStatus::InApproval,
-        ))?;
-        erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-            &ctx,
-            doc_id,
             DocumentStatus::Approved,
-        ))?;
-        Ok(())
+        ] {
+            current = erp_sdk_runtime::block_on_sync(host.documents.transition_status(
+                &ctx,
+                DocumentStatusTransition {
+                    document_id: current.id,
+                    expected_status: current.status,
+                    expected_version: current.version,
+                    next_status,
+                },
+            ))?;
+        }
+        Ok(current)
     };
-    move_to_approved(&receipt.id)?;
+    let receipt = move_to_approved(receipt)?;
     erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &receipt.id, "mini-rec-1"))?;
 
     // Check price_list slice_last
@@ -914,6 +916,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_SALE.to_owned(),
             economic_date: d_sale,
             party_id: None,
@@ -947,7 +950,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     approval.complete_step("manager")?;
     approval.complete_step("director")?;
     assert!(approval.is_fully_approved());
-    move_to_approved(&sale.id)?;
+    let sale = move_to_approved(sale)?;
     erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &sale.id, "mini-sale-1"))?;
 
     // Return: 4 + 1 = 5 remaining
@@ -963,6 +966,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_RETURN.to_owned(),
             economic_date: d_ret,
             party_id: None,
@@ -973,7 +977,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             lines: derived_ret.lines,
         },
     ))?;
-    move_to_approved(&ret.id)?;
+    let ret = move_to_approved(ret)?;
     erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &ret.id, "mini-ret-1"))?;
 
     let stock_dims = BTreeMap::from([

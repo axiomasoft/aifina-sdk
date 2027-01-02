@@ -4,9 +4,8 @@ use std::sync::{Arc, RwLock};
 
 use aifina_sdk_domain::ids::JournalEntryId;
 use aifina_sdk_domain::{
-    AccumulationRegisterPort, DocumentDerivationLink, DocumentDerivationPort, DocumentLinkRecord,
-    DocumentRecord, DocumentStorePort, DomainTxManagerPort, InfoRegisterPort, JournalPostRequest,
-    LedgerPostingPort, PostingTransaction,
+    DocumentDerivationPort, DocumentLinkRecord, DocumentRecord, DocumentStatusTransition,
+    DocumentStorePort, DomainTxManagerPort, PostingTransaction,
 };
 use erp_sdk_core::{
     BusinessDate, DocumentId, EventEnvelope, EventKind, EventMetadata, ProblemDetails, TenantCtx,
@@ -17,6 +16,14 @@ use erp_sdk_workflow::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+fn missing_receipt_document() -> ProblemDetails {
+    ProblemDetails::from_code(
+        "aifina.sdk.missing_tx_receipt_document",
+        "transaction receipt omitted the transitioned document",
+    )
+    .with_status(500)
+}
 
 /// Receipt produced by [`DocumentLifecycleEngine::post_document`] or `reverse_document`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,15 +44,12 @@ pub struct PostedDocumentReceipt {
 /// Orchestrates document validation, hook-driven posting plans, balanced GL entries,
 /// accumulation/info register updates, document links, lifecycle events, and reversals.
 ///
-/// When wired with [`DomainTxManagerPort`] via [`Self::with_tx_manager`], posting and reversal
-/// execute strictly atomically (document + GL + registers + links + outbox event).
+/// Posting and reversal execute atomically through the required [`DomainTxManagerPort`],
+/// committing document, GL, registers, links and outbox as one unit.
 pub struct DocumentLifecycleEngine {
     documents: Arc<dyn DocumentStorePort>,
-    ledger: Arc<dyn LedgerPostingPort>,
-    accumulation: Arc<dyn AccumulationRegisterPort>,
-    info_registers: Arc<dyn InfoRegisterPort>,
+    tx_manager: Arc<dyn DomainTxManagerPort>,
     events: Arc<dyn EventPublisher>,
-    tx_manager: Option<Arc<dyn DomainTxManagerPort>>,
     derivations: Option<Arc<dyn DocumentDerivationPort>>,
     capability_guard: Option<Arc<RwLock<OptionalCapabilityGuard>>>,
     clock_fn: Arc<dyn Fn() -> i64 + Send + Sync>,
@@ -53,22 +57,17 @@ pub struct DocumentLifecycleEngine {
 }
 
 impl DocumentLifecycleEngine {
-    /// Constructs a new lifecycle engine wired to the host's typed domain ports.
+    /// Constructs a lifecycle engine backed by an atomic [`DomainTxManagerPort`].
     #[must_use]
     pub fn new(
         documents: Arc<dyn DocumentStorePort>,
-        ledger: Arc<dyn LedgerPostingPort>,
-        accumulation: Arc<dyn AccumulationRegisterPort>,
-        info_registers: Arc<dyn InfoRegisterPort>,
+        tx_manager: Arc<dyn DomainTxManagerPort>,
         events: Arc<dyn EventPublisher>,
     ) -> Self {
         Self {
             documents,
-            ledger,
-            accumulation,
-            info_registers,
+            tx_manager,
             events,
-            tx_manager: None,
             derivations: None,
             capability_guard: None,
             clock_fn: Arc::new(|| 0),
@@ -76,10 +75,10 @@ impl DocumentLifecycleEngine {
         }
     }
 
-    /// Attaches an atomic [`DomainTxManagerPort`] so posting/reversal commit or roll back as one unit.
+    /// Replaces the atomic [`DomainTxManagerPort`] used for posting and reversal.
     #[must_use]
     pub fn with_tx_manager(mut self, tx_manager: Arc<dyn DomainTxManagerPort>) -> Self {
-        self.tx_manager = Some(tx_manager);
+        self.tx_manager = tx_manager;
         self
     }
 
@@ -142,16 +141,7 @@ impl DocumentLifecycleEngine {
                 .with_status(404)
             })?;
 
-        if !doc.status.can_transition_to(DocumentStatus::Posted) {
-            return Err(ProblemDetails::from_code(
-                "aifina.workflow.illegal_transition",
-                format!(
-                    "document `{document_id}` in status `{:?}` cannot be posted",
-                    doc.status
-                ),
-            )
-            .with_status(409));
-        }
+        doc.status.transition_to(DocumentStatus::Posted)?;
 
         if let Some(guard) = &self.capability_guard {
             let guard_read = guard.read().map_err(|_| {
@@ -209,142 +199,6 @@ impl DocumentLifecycleEngine {
         let link_count = combined.document_links.len();
         let now_ms = (self.clock_fn)();
 
-        if let Some(tx_mgr) = &self.tx_manager {
-            let meta = EventMetadata::from_tenant_ctx(
-                ctx,
-                "aifina.document.posted",
-                1,
-                EventKind::Integration,
-                "aifina-sdk-workflow",
-                now_ms,
-            );
-            let event_env = EventEnvelope::new_from_typed(
-                meta,
-                &json!({
-                    "documentId": doc.id,
-                    "docKind": doc.doc_kind,
-                    "total": doc.total,
-                }),
-            )?;
-            let tx = PostingTransaction {
-                upsert_document: None,
-                transition_status: Some((doc.id.clone(), DocumentStatus::Posted)),
-                journal_posting: if combined.ledger_legs.is_empty() {
-                    None
-                } else {
-                    Some((
-                        idempotency_key.to_owned(),
-                        doc.id.clone(),
-                        doc.economic_date,
-                        combined.ledger_legs,
-                    ))
-                },
-                journal_reversal: None,
-                accumulation_deltas: if accumulation_delta_count > 0 {
-                    vec![(
-                        doc.id.clone(),
-                        doc.economic_date,
-                        combined.accumulation_deltas,
-                    )]
-                } else {
-                    vec![]
-                },
-                accumulation_reversals: vec![],
-                info_writes: combined.info_writes,
-                calculation_writes: vec![],
-                document_links: combined
-                    .document_links
-                    .into_iter()
-                    .map(|l| DocumentLinkRecord {
-                        source_id: doc.id.clone(),
-                        link_name: l.link_name,
-                        target_entity: l.target_entity,
-                        target_id: l.target_id,
-                    })
-                    .collect(),
-                derivation_links: vec![],
-                outbox_events: vec![event_env.clone()],
-            };
-            let receipt = tx_mgr.commit_atomic(ctx, tx).await?;
-            let updated = receipt.document.unwrap_or_else(|| {
-                let mut d = doc.clone();
-                d.status = DocumentStatus::Posted;
-                d
-            });
-            // Best-effort live bus broadcast after atomic commit succeeds.
-            let _ = self.events.publish(ctx, event_env).await;
-            return Ok(PostedDocumentReceipt {
-                document: updated,
-                journal_entry_id: receipt.journal_entry_id,
-                accumulation_delta_count,
-                info_write_count,
-                link_count,
-            });
-        }
-
-        // Legacy multi-port fallback when no DomainTxManagerPort is attached.
-        let journal_entry_id = if !combined.ledger_legs.is_empty() {
-            let receipt = self
-                .ledger
-                .post_journal(
-                    ctx,
-                    JournalPostRequest {
-                        idempotency_key: idempotency_key.to_owned(),
-                        source_document_id: doc.id.clone(),
-                        economic_date: doc.economic_date,
-                        legs: combined.ledger_legs.clone(),
-                    },
-                )
-                .await?;
-            if let Some(deriv) = &self.derivations {
-                deriv
-                    .record_derivation(
-                        ctx,
-                        DocumentDerivationLink {
-                            parent_doc_id: doc.id.clone(),
-                            child_doc_id: doc.id.clone(),
-                            relation: "journal_entry".to_owned(),
-                            target_ref: Some(receipt.journal_entry_id.to_string()),
-                        },
-                    )
-                    .await?;
-            }
-            Some(receipt.journal_entry_id)
-        } else {
-            None
-        };
-
-        if accumulation_delta_count > 0 {
-            self.accumulation
-                .record_deltas(
-                    ctx,
-                    &doc.id,
-                    doc.economic_date,
-                    combined.accumulation_deltas,
-                )
-                .await?;
-        }
-        for write in combined.info_writes {
-            self.info_registers.write_record(ctx, write).await?;
-        }
-        for link in combined.document_links {
-            self.documents
-                .link_documents(
-                    ctx,
-                    DocumentLinkRecord {
-                        source_id: doc.id.clone(),
-                        link_name: link.link_name,
-                        target_entity: link.target_entity,
-                        target_id: link.target_id,
-                    },
-                )
-                .await?;
-        }
-        let updated = self
-            .documents
-            .transition_status(ctx, &doc.id, DocumentStatus::Posted)
-            .await?;
-
         let meta = EventMetadata::from_tenant_ctx(
             ctx,
             "aifina.document.posted",
@@ -353,20 +207,64 @@ impl DocumentLifecycleEngine {
             "aifina-sdk-workflow",
             now_ms,
         );
-        let env = EventEnvelope::new_from_typed(
+        let event_env = EventEnvelope::new_from_typed(
             meta,
             &json!({
-                "documentId": updated.id,
-                "docKind": updated.doc_kind,
-                "journalEntryId": journal_entry_id,
-                "total": updated.total,
+                "documentId": doc.id,
+                "docKind": doc.doc_kind,
+                "total": doc.total,
             }),
         )?;
-        self.events.publish(ctx, env).await?;
-
+        let tx = PostingTransaction {
+            upsert_document: None,
+            transition_status: Some(DocumentStatusTransition {
+                document_id: doc.id.clone(),
+                expected_status: doc.status,
+                expected_version: doc.version,
+                next_status: DocumentStatus::Posted,
+            }),
+            journal_posting: if combined.ledger_legs.is_empty() {
+                None
+            } else {
+                Some((
+                    idempotency_key.to_owned(),
+                    doc.id.clone(),
+                    doc.economic_date,
+                    combined.ledger_legs,
+                ))
+            },
+            journal_reversal: None,
+            accumulation_deltas: if accumulation_delta_count > 0 {
+                vec![(
+                    doc.id.clone(),
+                    doc.economic_date,
+                    combined.accumulation_deltas,
+                )]
+            } else {
+                vec![]
+            },
+            accumulation_reversals: vec![],
+            info_writes: combined.info_writes,
+            calculation_writes: vec![],
+            document_links: combined
+                .document_links
+                .into_iter()
+                .map(|l| DocumentLinkRecord {
+                    source_id: doc.id.clone(),
+                    link_name: l.link_name,
+                    target_entity: l.target_entity,
+                    target_id: l.target_id,
+                })
+                .collect(),
+            derivation_links: vec![],
+            outbox_events: vec![event_env.clone()],
+        };
+        let receipt = self.tx_manager.commit_atomic(ctx, tx).await?;
+        let updated = receipt.document.ok_or_else(missing_receipt_document)?;
+        let _ = self.events.publish(ctx, event_env).await;
         Ok(PostedDocumentReceipt {
             document: updated,
-            journal_entry_id,
+            journal_entry_id: receipt.journal_entry_id,
             accumulation_delta_count,
             info_write_count,
             link_count,
@@ -393,16 +291,7 @@ impl DocumentLifecycleEngine {
                 .with_status(404)
             })?;
 
-        if doc.status != DocumentStatus::Posted {
-            return Err(ProblemDetails::from_code(
-                "aifina.workflow.illegal_transition",
-                format!(
-                    "only Posted documents can be reversed; current status `{:?}`",
-                    doc.status
-                ),
-            )
-            .with_status(409));
-        }
+        doc.status.transition_to(DocumentStatus::Reversed)?;
 
         let matching_hooks = self
             .hooks
@@ -440,66 +329,6 @@ impl DocumentLifecycleEngine {
         };
         let now_ms = (self.clock_fn)();
 
-        if let Some(tx_mgr) = &self.tx_manager {
-            let meta = EventMetadata::from_tenant_ctx(
-                ctx,
-                "aifina.document.reversed",
-                1,
-                EventKind::Integration,
-                "aifina-sdk-workflow",
-                now_ms,
-            );
-            let event_env = EventEnvelope::new_from_typed(
-                meta,
-                &json!({
-                    "documentId": doc.id,
-                    "reversalDate": reversal_date,
-                }),
-            )?;
-            let tx = PostingTransaction {
-                transition_status: Some((doc.id.clone(), DocumentStatus::Reversed)),
-                journal_reversal: original_journal
-                    .map(|orig_id| (orig_id, reversal_date, idempotency_key.to_owned())),
-                accumulation_reversals: vec![(doc.id.clone(), reversal_date)],
-                outbox_events: vec![event_env.clone()],
-                ..PostingTransaction::default()
-            };
-            let receipt = tx_mgr.commit_atomic(ctx, tx).await?;
-            let updated = receipt.document.unwrap_or_else(|| {
-                let mut d = doc.clone();
-                d.status = DocumentStatus::Reversed;
-                d
-            });
-            let _ = self.events.publish(ctx, event_env).await;
-            return Ok(PostedDocumentReceipt {
-                document: updated,
-                journal_entry_id: receipt.journal_entry_id,
-                accumulation_delta_count: 0,
-                info_write_count: 0,
-                link_count: 0,
-            });
-        }
-
-        let reversal_entry_id = if let Some(orig_id) = original_journal {
-            Some(
-                self.ledger
-                    .reverse_journal(ctx, &orig_id, reversal_date, idempotency_key)
-                    .await?
-                    .journal_entry_id,
-            )
-        } else {
-            None
-        };
-
-        self.accumulation
-            .reverse_deltas(ctx, &doc.id, reversal_date)
-            .await?;
-
-        let updated = self
-            .documents
-            .transition_status(ctx, &doc.id, DocumentStatus::Reversed)
-            .await?;
-
         let meta = EventMetadata::from_tenant_ctx(
             ctx,
             "aifina.document.reversed",
@@ -508,19 +337,32 @@ impl DocumentLifecycleEngine {
             "aifina-sdk-workflow",
             now_ms,
         );
-        let env = EventEnvelope::new_from_typed(
+        let event_env = EventEnvelope::new_from_typed(
             meta,
             &json!({
-                "documentId": updated.id,
-                "reversalEntryId": reversal_entry_id,
+                "documentId": doc.id,
                 "reversalDate": reversal_date,
             }),
         )?;
-        self.events.publish(ctx, env).await?;
-
+        let tx = PostingTransaction {
+            transition_status: Some(DocumentStatusTransition {
+                document_id: doc.id.clone(),
+                expected_status: doc.status,
+                expected_version: doc.version,
+                next_status: DocumentStatus::Reversed,
+            }),
+            journal_reversal: original_journal
+                .map(|orig_id| (orig_id, reversal_date, idempotency_key.to_owned())),
+            accumulation_reversals: vec![(doc.id.clone(), reversal_date)],
+            outbox_events: vec![event_env.clone()],
+            ..PostingTransaction::default()
+        };
+        let receipt = self.tx_manager.commit_atomic(ctx, tx).await?;
+        let updated = receipt.document.ok_or_else(missing_receipt_document)?;
+        let _ = self.events.publish(ctx, event_env).await;
         Ok(PostedDocumentReceipt {
             document: updated,
-            journal_entry_id: reversal_entry_id,
+            journal_entry_id: receipt.journal_entry_id,
             accumulation_delta_count: 0,
             info_write_count: 0,
             link_count: 0,

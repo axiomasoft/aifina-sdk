@@ -35,7 +35,8 @@ pub use catalogs::{
     StockItemRecord, WarehouseRecord,
 };
 pub use documents::{
-    DocumentDraft, DocumentLinkRecord, DocumentQuery, DocumentRecord, DocumentStorePort,
+    DocumentDraft, DocumentLinkRecord, DocumentQuery, DocumentRecord, DocumentStatusTransition,
+    DocumentStorePort,
 };
 pub use extended::{
     CalculationRegisterPort, CalculationRegisterRecord, DocumentDerivationLink,
