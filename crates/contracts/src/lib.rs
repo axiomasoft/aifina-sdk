@@ -2,8 +2,7 @@
 //!
 //! Ownership boundaries:
 //! - Contract schema owner: `aifina-sdk` (`contracts/sales-order-v1.contract.json`).
-//! - Base type source (single owner): [`erp_sdk_core`] pinned at ERP SDK commit
-//!   `4f8a044b08d43077ac7f4514da4ce864873b2046`.
+//! - Base type source: [`erp_sdk_core`] at [`RESOLVED_ERP_SDK_REV`].
 //!
 //! This crate intentionally defines no second copy of `BusinessDate`, `QtyScaled11`, `QtyMicro`,
 //! or `PrefixedUlid`, and contains no application server, PostgreSQL driver, or SQLite driver.
@@ -48,7 +47,10 @@ pub const CONTRACT_OWNER: &str = "aifina-sdk";
 /// Single owner of the underlying scalar types (`BusinessDate`, `QtyScaled11`, `PrefixedUlid`).
 pub const BASE_TYPE_OWNER: &str = "axioma-core";
 
-/// Pinned upstream `erp-sdk` commit SHA (`E`) for base types.
+/// Effective upstream revision checked against Cargo.toml, Cargo.lock and versions.toml.
+pub const RESOLVED_ERP_SDK_REV: &str = env!("ERP_SDK_REV");
+
+/// Frozen sales-order v1 compatibility fixture used by [`evaluate_compatibility_pair`].
 pub const UPSTREAM_ERP_SDK_REV: &str = "4f8a044b08d43077ac7f4514da4ce864873b2046";
 
 /// Upstream `erp-sdk` crate version paired with [`UPSTREAM_ERP_SDK_REV`].

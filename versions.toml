@@ -20,18 +20,12 @@ sales_order_contract_version = 1
 
 [upstream_erp_sdk]
 repository = "https://github.com/axiomasoft/erp-sdk.git"
-rev = "4f8a044b08d43077ac7f4514da4ce864873b2046"
+rev = "870f4b61b9e0b43d55706da7eb1c4eab37d1e391"
 crate_version = "0.2.0"
 kit_label = "0.2.0-dev"
 versions_toml_sha256 = "ffdc1fed9f72cec1d47b686305247ce709a147e9eadd738ff66d0f0590799ac2"
-manifest_kit_rev = "a1710bb2b8c401313eff983d3a1bdef016c19c2a"
-previous_rev = "77fccec83304ab4d82e4973383af726c9443e184"
 
-[consumer_baseline]
-repository = "https://github.com/axiomasoft/aifina.git"
-rev = "455fb1e0a33e6ef9c99574444cbfaa47f9718092"
-lock_sha256 = "df9211c0adbcc096adae968c4793fd78c68b76ab7973d1af53f645b71d0faa2a"
-
+# The consuming product owns its lockfile and publishes the resolved matrix.
 [lanes]
 # Mirror of the 8 independent compatibility axes pinned to upstream ERP SDK E.
 sdk_version = "0.2.0-dev"

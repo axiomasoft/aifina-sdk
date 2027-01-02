@@ -16,7 +16,10 @@ pub use assertions::{
     assert_idempotency_conformance, assert_ledger_balanced, assert_manifest_conformance,
     assert_metadata_valid, assert_register_balance, assert_ui_slot_security,
 };
-pub use compliance::{ComplianceSuitePorts, run_domain_ports_compliance_suite};
+pub use compliance::{
+    ComplianceSuitePorts, ExtendedSuitePorts, run_domain_ports_compliance_suite,
+    run_extended_compliance_suite,
+};
 pub use ecosystem_sandbox::{
     InMemoryAssistantContextProvider, InMemoryConsolidationHook, InMemoryHitlApprovalStore,
     InMemoryOpeningBalanceLoader, InMemoryOutboundWebhookQueue, InMemoryPartnerContextStore,

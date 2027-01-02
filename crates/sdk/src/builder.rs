@@ -269,7 +269,7 @@ impl AifinaModuleBuilder {
             id,
             version: version.into(),
             description: String::new(),
-            sdk_version_req: ">=0.1.0, <1.0.0".to_owned(),
+            sdk_version_req: erp_sdk_runtime::DEFAULT_SDK_REQUIREMENT.to_owned(),
             trust_tier: TrustTier::Verified,
             dependencies: Vec::new(),
             capabilities: BTreeSet::new(),

@@ -2,7 +2,7 @@
 //! (zero Tokio, zero DB, checked integer money, `BalanceGuard`, bitemporal slices).
 
 use std::collections::BTreeMap;
-use std::sync::RwLock;
+use std::sync::{RwLock, RwLockWriteGuard};
 
 use aifina_sdk_domain::ids::{
     AccountId, AssetId, CatalogEntryId, ContractId, ItemSkuId, JournalEntryId, PaymentRequestId,
@@ -13,10 +13,10 @@ use aifina_sdk_domain::{
     AccumulationRegisterPort, AccumulationTurnoverQuery, AccumulationTurnoverRow,
     AssetDirectoryPort, AssetRecord, BudgetLimitSnapshot, CatalogEntry, CatalogQuery,
     ContractRecord, CurrencyRatePort, CurrencyRateRecord, CustomCatalogPort, DirectionRecord,
-    DocumentDraft, DocumentLinkRecord, DocumentQuery, DocumentRecord, DocumentStorePort,
-    InfoRegisterEntry, InfoRegisterPort, InfoRegisterQuery, JournalPostReceipt, JournalPostRequest,
-    LedgerPostingPort, OrgDirectoryPort, OrgRecord, PartyDirectoryPort, PartyRecord,
-    PaymentRequestDraft, PaymentRequestRecord, PrintFormPort, PrintRenderReceipt,
+    DocumentDraft, DocumentLinkRecord, DocumentQuery, DocumentRecord, DocumentStatusTransition,
+    DocumentStorePort, InfoRegisterEntry, InfoRegisterPort, InfoRegisterQuery, JournalPostReceipt,
+    JournalPostRequest, LedgerPostingPort, OrgDirectoryPort, OrgRecord, PartyDirectoryPort,
+    PartyRecord, PaymentRequestDraft, PaymentRequestRecord, PrintFormPort, PrintRenderReceipt,
     PrintRenderRequest, ReportCellValue, ReportQueryPort, ReportQueryRequest, ReportResultRow,
     ReportResultSet, StockBalanceRow, StockCatalogPort, StockItemRecord, TaxCalculationPort,
     TaxLineInput, TaxLineResult, TaxRegimeSnapshot, TreasuryPort, TrialBalanceRow, WarehouseRecord,
@@ -191,7 +191,11 @@ impl OrgDirectoryPort for InMemoryOrgDirectory {
         Box::pin(async move {
             let mut g = self.orgs.write().map_err(|_| lock_err())?;
             let key = (ctx.tenant_id.to_string(), org.org_id.to_string());
-            let next_ver = g.get(&key).map(|prev| prev.version).unwrap_or(0).saturating_add(1);
+            let next_ver = g
+                .get(&key)
+                .map(|prev| prev.version)
+                .unwrap_or(0)
+                .saturating_add(1);
             org.version = next_ver;
             g.insert(key, org.clone());
             Ok(org)
@@ -206,7 +210,10 @@ impl OrgDirectoryPort for InMemoryOrgDirectory {
         Box::pin(async move {
             let mut g = self.directions.write().map_err(|_| lock_err())?;
             let list = g.entry(ctx.org_id.as_str().to_owned()).or_default();
-            if let Some(pos) = list.iter().position(|d| d.direction_id == direction.direction_id) {
+            if let Some(pos) = list
+                .iter()
+                .position(|d| d.direction_id == direction.direction_id)
+            {
                 list[pos] = direction.clone();
             } else {
                 list.push(direction.clone());
@@ -324,10 +331,10 @@ impl PartyDirectoryPort for InMemoryPartyDirectory {
         party: PartyRecord,
     ) -> BoxFuture<'a, Result<PartyRecord, ProblemDetails>> {
         Box::pin(async move {
-            self.parties
-                .write()
-                .map_err(|_| lock_err())?
-                .insert((ctx.org_id.to_string(), party.party_id.to_string()), party.clone());
+            self.parties.write().map_err(|_| lock_err())?.insert(
+                (ctx.org_id.to_string(), party.party_id.to_string()),
+                party.clone(),
+            );
             Ok(party)
         })
     }
@@ -514,10 +521,10 @@ impl StockCatalogPort for InMemoryStockCatalog {
         item: StockItemRecord,
     ) -> BoxFuture<'a, Result<StockItemRecord, ProblemDetails>> {
         Box::pin(async move {
-            self.items
-                .write()
-                .map_err(|_| lock_err())?
-                .insert((ctx.org_id.to_string(), item.item_id.to_string()), item.clone());
+            self.items.write().map_err(|_| lock_err())?.insert(
+                (ctx.org_id.to_string(), item.item_id.to_string()),
+                item.clone(),
+            );
             Ok(item)
         })
     }
@@ -679,7 +686,10 @@ impl CurrencyRatePort for InMemoryCurrencyRates {
         rate: CurrencyRateRecord,
     ) -> BoxFuture<'a, Result<CurrencyRateRecord, ProblemDetails>> {
         Box::pin(async move {
-            self.rates.write().map_err(|_| lock_err())?.push(rate.clone());
+            self.rates
+                .write()
+                .map_err(|_| lock_err())?
+                .push(rate.clone());
             Ok(rate)
         })
     }
@@ -857,14 +867,160 @@ pub struct InMemoryDocumentStore {
     inner: RwLock<DocStoreInner>,
 }
 
-impl InMemoryDocumentStore {
-    pub(crate) fn snapshot(&self) -> Result<DocStoreInner, ProblemDetails> {
-        Ok(self.inner.read().map_err(|_| lock_err())?.clone())
+fn document_not_found() -> ProblemDetails {
+    ProblemDetails::from_code("aifina.document.not_found", "document not found").with_status(404)
+}
+
+fn document_conflict(doc: &DocumentRecord, reason: &str) -> ProblemDetails {
+    ProblemDetails::from_code(
+        "aifina.concurrency.version_conflict",
+        format!(
+            "{reason} for {}, actual status {:?}, version {}",
+            doc.id, doc.status, doc.version
+        ),
+    )
+    .with_status(409)
+}
+
+fn next_version(doc: &DocumentRecord) -> Result<u32, ProblemDetails> {
+    doc.version.checked_add(1).ok_or_else(|| {
+        ProblemDetails::from_code("aifina.doc.version_overflow", "version overflow")
+            .with_status(422)
+    })
+}
+
+impl DocStoreInner {
+    pub(crate) fn check_expected_kind(
+        &self,
+        ctx: &TenantCtx,
+        transition: &DocumentStatusTransition,
+    ) -> Result<(), ProblemDetails> {
+        if let Some(kind) = transition.expected_doc_kind.as_deref()
+            && let Some(existing) = self
+                .docs
+                .get(&(ctx.org_id.to_string(), transition.document_id.to_string()))
+            && existing.doc_kind != kind
+        {
+            return Err(document_not_found());
+        }
+        Ok(())
     }
 
-    pub(crate) fn restore(&self, snap: DocStoreInner) -> Result<(), ProblemDetails> {
-        *self.inner.write().map_err(|_| lock_err())? = snap;
-        Ok(())
+    pub(crate) fn save_draft(
+        &mut self,
+        ctx: &TenantCtx,
+        draft: DocumentDraft,
+    ) -> Result<DocumentRecord, ProblemDetails> {
+        let (doc_id, number, version) = match draft.expected_version {
+            Some(0) => {
+                return Err(ProblemDetails::from_code(
+                    "aifina.validation.invalid_version",
+                    "expectedVersion must be greater than zero",
+                )
+                .with_status(422));
+            }
+            Some(expected) => {
+                let id = draft.id.ok_or_else(|| {
+                    ProblemDetails::from_code(
+                        "aifina.validation.invalid_payload",
+                        "id is required when expectedVersion is supplied",
+                    )
+                    .with_status(422)
+                })?;
+                let prev = self
+                    .docs
+                    .get(&(ctx.org_id.to_string(), id.to_string()))
+                    .ok_or_else(document_not_found)?;
+                if prev.status != DocumentStatus::Draft
+                    || prev.version != expected
+                    || prev.doc_kind != draft.doc_kind
+                {
+                    return Err(document_conflict(prev, "draft update rejected"));
+                }
+                (id, prev.number.clone(), next_version(prev)?)
+            }
+            None => {
+                let mut seq = self.seq;
+                let id = loop {
+                    seq = seq.checked_add(1).ok_or_else(|| {
+                        ProblemDetails::from_code(
+                            "aifina.doc.seq_overflow",
+                            "document sequence overflow",
+                        )
+                    })?;
+                    let id = draft
+                        .id
+                        .clone()
+                        .unwrap_or_else(|| DocumentId::from_parts(1_700_000_000_000, 0, seq));
+                    let Some(prev) = self.docs.get(&(ctx.org_id.to_string(), id.to_string()))
+                    else {
+                        break id;
+                    };
+                    if draft.id.is_some() {
+                        return Err(document_conflict(prev, "document already exists"));
+                    }
+                    // An explicit ID may have reserved this generated ID.
+                };
+                self.seq = seq;
+                (id, format!("DOC-{seq:06}"), 1)
+            }
+        };
+        let key = (ctx.org_id.to_string(), doc_id.to_string());
+        let record = DocumentRecord {
+            id: doc_id,
+            doc_kind: draft.doc_kind,
+            number,
+            economic_date: draft.economic_date,
+            status: DocumentStatus::Draft,
+            party_id: draft.party_id,
+            currency: draft.currency,
+            total: draft.total,
+            required_capability: draft.required_capability,
+            header: draft.header,
+            lines: draft.lines,
+            version,
+        };
+        self.docs.insert(key, record.clone());
+        Ok(record)
+    }
+
+    pub(crate) fn transition_status(
+        &mut self,
+        ctx: &TenantCtx,
+        transition: DocumentStatusTransition,
+    ) -> Result<DocumentRecord, ProblemDetails> {
+        transition.validate()?;
+        let key = (ctx.org_id.to_string(), transition.document_id.to_string());
+        let doc = self
+            .docs
+            .get_mut(&key)
+            .filter(|doc| {
+                transition
+                    .expected_doc_kind
+                    .as_deref()
+                    .is_none_or(|k| doc.doc_kind == k)
+            })
+            .ok_or_else(document_not_found)?;
+        if doc.status != transition.expected_status || doc.version != transition.expected_version {
+            return Err(document_conflict(doc, "transition precondition failed"));
+        }
+        let next_ver = next_version(doc)?;
+        doc.status = transition.next_status;
+        doc.version = next_ver;
+        Ok(doc.clone())
+    }
+
+    pub(crate) fn link_documents(&mut self, ctx: &TenantCtx, link: DocumentLinkRecord) {
+        self.links
+            .entry((ctx.org_id.to_string(), link.source_id.to_string()))
+            .or_default()
+            .push(link);
+    }
+}
+
+impl InMemoryDocumentStore {
+    pub(crate) fn write(&self) -> Result<RwLockWriteGuard<'_, DocStoreInner>, ProblemDetails> {
+        self.inner.write().map_err(|_| lock_err())
     }
 }
 
@@ -890,70 +1046,15 @@ impl DocumentStorePort for InMemoryDocumentStore {
         ctx: &'a TenantCtx,
         draft: DocumentDraft,
     ) -> BoxFuture<'a, Result<DocumentRecord, ProblemDetails>> {
-        Box::pin(async move {
-            let mut g = self.inner.write().map_err(|_| lock_err())?;
-            g.seq = g.seq.checked_add(1).ok_or_else(|| {
-                ProblemDetails::from_code("aifina.doc.seq_overflow", "document sequence overflow")
-            })?;
-            let seq = g.seq;
-            let doc_id = draft
-                .id
-                .unwrap_or_else(|| DocumentId::from_parts(1_700_000_000_000, 0, seq));
-            let key = (ctx.org_id.to_string(), doc_id.to_string());
-            let (number, version) = match g.docs.get(&key) {
-                Some(prev) => {
-                    if prev.status != DocumentStatus::Draft {
-                        return Err(ProblemDetails::from_code(
-                            "aifina.workflow.illegal_transition",
-                            "only Draft documents can be edited",
-                        )
-                        .with_status(409));
-                    }
-                    let next_v = prev.version.checked_add(1).ok_or_else(|| {
-                        ProblemDetails::from_code("aifina.doc.version_overflow", "version overflow")
-                    })?;
-                    (prev.number.clone(), next_v)
-                }
-                None => (format!("DOC-{seq:06}"), 1),
-            };
-            let record = DocumentRecord {
-                id: doc_id,
-                doc_kind: draft.doc_kind,
-                number,
-                economic_date: draft.economic_date,
-                status: DocumentStatus::Draft,
-                party_id: draft.party_id,
-                currency: draft.currency,
-                total: draft.total,
-                required_capability: draft.required_capability,
-                header: draft.header,
-                lines: draft.lines,
-                version,
-            };
-            g.docs.insert(key, record.clone());
-            Ok(record)
-        })
+        Box::pin(async move { self.write()?.save_draft(ctx, draft) })
     }
 
     fn transition_status<'a>(
         &'a self,
         ctx: &'a TenantCtx,
-        id: &'a DocumentId,
-        next_status: DocumentStatus,
+        transition: DocumentStatusTransition,
     ) -> BoxFuture<'a, Result<DocumentRecord, ProblemDetails>> {
-        Box::pin(async move {
-            let mut g = self.inner.write().map_err(|_| lock_err())?;
-            let key = (ctx.org_id.to_string(), id.to_string());
-            let doc = g.docs.get_mut(&key).ok_or_else(|| {
-                ProblemDetails::from_code("aifina.document.not_found", "document not found")
-                    .with_status(404)
-            })?;
-            doc.status = doc.status.transition_to(next_status)?;
-            doc.version = doc.version.checked_add(1).ok_or_else(|| {
-                ProblemDetails::from_code("aifina.doc.version_overflow", "version overflow")
-            })?;
-            Ok(doc.clone())
-        })
+        Box::pin(async move { self.write()?.transition_status(ctx, transition) })
     }
 
     fn query_documents<'a>(
@@ -992,13 +1093,7 @@ impl DocumentStorePort for InMemoryDocumentStore {
         link: DocumentLinkRecord,
     ) -> BoxFuture<'a, Result<(), ProblemDetails>> {
         Box::pin(async move {
-            self.inner
-                .write()
-                .map_err(|_| lock_err())?
-                .links
-                .entry((ctx.org_id.to_string(), link.source_id.to_string()))
-                .or_default()
-                .push(link);
+            self.write()?.link_documents(ctx, link);
             Ok(())
         })
     }
@@ -1041,11 +1136,9 @@ impl DocumentStorePort for InMemoryDocumentStore {
                 )
                 .with_status(409));
             }
-            let referenced = g
-                .links
-                .iter()
-                .any(|((lo, _), list)| lo == &oid && list.iter().any(|l| l.target_id.as_str() == id_str))
-                || g.links.get(&key).is_some_and(|l| !l.is_empty());
+            let referenced = g.links.iter().any(|((lo, _), list)| {
+                lo == &oid && list.iter().any(|l| l.target_id.as_str() == id_str)
+            }) || g.links.get(&key).is_some_and(|l| !l.is_empty());
             if referenced {
                 return Err(ProblemDetails::from_code(
                     "aifina.document.referenced",
@@ -1086,14 +1179,104 @@ pub struct InMemoryLedgerStore {
     inner: RwLock<LedgerInner>,
 }
 
-impl InMemoryLedgerStore {
-    pub(crate) fn snapshot(&self) -> Result<LedgerInner, ProblemDetails> {
-        Ok(self.inner.read().map_err(|_| lock_err())?.clone())
+impl LedgerInner {
+    pub(crate) fn post_journal(
+        &mut self,
+        ctx: &TenantCtx,
+        request: JournalPostRequest,
+    ) -> Result<JournalPostReceipt, ProblemDetails> {
+        let debit_totals = validate_and_sum_legs(&request.legs)?;
+        let idem_key = (ctx.org_id.to_string(), request.idempotency_key);
+        if let Some(prev) = self.by_idem.get(&idem_key) {
+            return Ok(prev.clone());
+        }
+        self.seq = self.seq.checked_add(1).ok_or_else(|| {
+            ProblemDetails::from_code("aifina.ledger.seq_overflow", "journal seq overflow")
+        })?;
+        let jid = JournalEntryId::from_parts(1_700_000_000_000, 0, self.seq);
+        let receipt = JournalPostReceipt {
+            journal_entry_id: jid.clone(),
+            economic_date: request.economic_date,
+            leg_count: request.legs.len(),
+            debit_totals,
+        };
+        self.entries.insert(
+            jid.to_string(),
+            StoredJournalEntry {
+                journal_entry_id: jid.clone(),
+                source_document_id: request.source_document_id,
+                reversal_of: None,
+                org_id: ctx.org_id.to_string(),
+                economic_date: request.economic_date,
+                legs: request.legs,
+            },
+        );
+        self.by_idem.insert(idem_key, receipt.clone());
+        Ok(receipt)
     }
 
-    pub(crate) fn restore(&self, snap: LedgerInner) -> Result<(), ProblemDetails> {
-        *self.inner.write().map_err(|_| lock_err())? = snap;
-        Ok(())
+    pub(crate) fn reverse_journal(
+        &mut self,
+        ctx: &TenantCtx,
+        journal_entry_id: &JournalEntryId,
+        reversal_date: BusinessDate,
+        idempotency_key: &str,
+    ) -> Result<JournalPostReceipt, ProblemDetails> {
+        if let Some(prev) = self
+            .by_idem
+            .get(&(ctx.org_id.to_string(), idempotency_key.to_owned()))
+        {
+            if self
+                .entries
+                .get(prev.journal_entry_id.as_str())
+                .and_then(|e| e.reversal_of.as_ref())
+                != Some(journal_entry_id)
+            {
+                return Err(ProblemDetails::from_code(
+                    "aifina.ledger.idempotency_conflict",
+                    "reversal key reused for another entry",
+                )
+                .with_status(409));
+            }
+            return Ok(prev.clone());
+        }
+        let orig = self
+            .entries
+            .get(&journal_entry_id.to_string())
+            .filter(|e| e.org_id == ctx.org_id.as_str())
+            .cloned()
+            .ok_or_else(|| {
+                ProblemDetails::from_code("aifina.ledger.not_found", "journal entry not found")
+                    .with_status(404)
+            })?;
+        let reversed_legs: Vec<LedgerLeg> = orig
+            .legs
+            .into_iter()
+            .map(|mut leg| {
+                leg.side = leg.side.opposite();
+                leg.memo = format!("REVERSAL: {}", leg.memo);
+                leg
+            })
+            .collect();
+        let receipt = self.post_journal(
+            ctx,
+            JournalPostRequest {
+                idempotency_key: idempotency_key.to_owned(),
+                source_document_id: orig.source_document_id,
+                economic_date: reversal_date,
+                legs: reversed_legs,
+            },
+        )?;
+        if let Some(reversal) = self.entries.get_mut(receipt.journal_entry_id.as_str()) {
+            reversal.reversal_of = Some(journal_entry_id.clone());
+        }
+        Ok(receipt)
+    }
+}
+
+impl InMemoryLedgerStore {
+    pub(crate) fn write(&self) -> Result<RwLockWriteGuard<'_, LedgerInner>, ProblemDetails> {
+        self.inner.write().map_err(|_| lock_err())
     }
 }
 
@@ -1169,37 +1352,7 @@ impl LedgerPostingPort for InMemoryLedgerStore {
         ctx: &'a TenantCtx,
         request: JournalPostRequest,
     ) -> BoxFuture<'a, Result<JournalPostReceipt, ProblemDetails>> {
-        Box::pin(async move {
-            let debit_totals = validate_and_sum_legs(&request.legs)?;
-            let mut g = self.inner.write().map_err(|_| lock_err())?;
-            let idem_key = (ctx.org_id.to_string(), request.idempotency_key);
-            if let Some(prev) = g.by_idem.get(&idem_key) {
-                return Ok(prev.clone());
-            }
-            g.seq = g.seq.checked_add(1).ok_or_else(|| {
-                ProblemDetails::from_code("aifina.ledger.seq_overflow", "journal seq overflow")
-            })?;
-            let jid = JournalEntryId::from_parts(1_700_000_000_000, 0, g.seq);
-            let receipt = JournalPostReceipt {
-                journal_entry_id: jid.clone(),
-                economic_date: request.economic_date,
-                leg_count: request.legs.len(),
-                debit_totals,
-            };
-            g.entries.insert(
-                jid.to_string(),
-                StoredJournalEntry {
-                    journal_entry_id: jid.clone(),
-                    org_id: ctx.org_id.to_string(),
-                    source_document_id: request.source_document_id,
-                    economic_date: request.economic_date,
-                    reversal_of: None,
-                    legs: request.legs,
-                },
-            );
-            g.by_idem.insert(idem_key, receipt.clone());
-            Ok(receipt)
-        })
+        Box::pin(async move { self.write()?.post_journal(ctx, request) })
     }
 
     fn reverse_journal<'a>(
@@ -1210,39 +1363,8 @@ impl LedgerPostingPort for InMemoryLedgerStore {
         idempotency_key: &'a str,
     ) -> BoxFuture<'a, Result<JournalPostReceipt, ProblemDetails>> {
         Box::pin(async move {
-            let orig = {
-                let g = self.inner.read().map_err(|_| lock_err())?;
-                g.entries
-                    .get(&journal_entry_id.to_string())
-                    .filter(|e| e.org_id == ctx.org_id.as_str())
-                    .cloned()
-                    .ok_or_else(|| {
-                        ProblemDetails::from_code(
-                            "aifina.ledger.not_found",
-                            "journal entry not found",
-                        )
-                        .with_status(404)
-                    })?
-            };
-            let reversed_legs: Vec<LedgerLeg> = orig
-                .legs
-                .into_iter()
-                .map(|mut leg| {
-                    leg.side = leg.side.opposite();
-                    leg.memo = format!("REVERSAL: {}", leg.memo);
-                    leg
-                })
-                .collect();
-            self.post_journal(
-                ctx,
-                JournalPostRequest {
-                    idempotency_key: idempotency_key.to_owned(),
-                    source_document_id: DocumentId::from_parts(1_700_000_000_000, 0, 1),
-                    economic_date: reversal_date,
-                    legs: reversed_legs,
-                },
-            )
-            .await
+            self.write()?
+                .reverse_journal(ctx, journal_entry_id, reversal_date, idempotency_key)
         })
     }
 
@@ -1335,7 +1457,8 @@ impl LedgerPostingPort for InMemoryLedgerStore {
                     e.org_id == ctx.org_id.as_str()
                         && e.economic_date >= from_date
                         && e.economic_date <= to_date
-                        && account_code.is_none_or(|code| e.legs.iter().any(|l| l.account_code == code))
+                        && account_code
+                            .is_none_or(|code| e.legs.iter().any(|l| l.account_code == code))
                 })
                 .map(|e| aifina_sdk_domain::JournalEntrySummary {
                     journal_entry_id: e.journal_entry_id.clone(),
@@ -1379,14 +1502,86 @@ pub struct InMemoryAccumulationRegister {
     inner: RwLock<AccumInner>,
 }
 
-impl InMemoryAccumulationRegister {
-    pub(crate) fn snapshot(&self) -> Result<AccumInner, ProblemDetails> {
-        Ok(self.inner.read().map_err(|_| lock_err())?.clone())
+impl AccumInner {
+    pub(crate) fn record_deltas(
+        &mut self,
+        ctx: &TenantCtx,
+        source_document_id: &DocumentId,
+        economic_date: BusinessDate,
+        deltas: Vec<AccumulationDelta>,
+    ) -> Result<(), ProblemDetails> {
+        let mut candidate = self.movements.clone();
+        let touched_regs: Vec<String> = deltas.iter().map(|d| d.register_key.clone()).collect();
+        for delta in deltas {
+            candidate.push(StoredDelta {
+                org_id: ctx.org_id.to_string(),
+                source_doc_id: source_document_id.to_string(),
+                economic_date,
+                delta,
+            });
+        }
+        for reg in touched_regs {
+            let mode = self
+                .guard_modes
+                .get(&reg)
+                .copied()
+                .unwrap_or(BalanceGuardMode::ForbidNegative);
+            if mode == BalanceGuardMode::ForbidNegative {
+                let bal = apply_deltas_to_balance_map(&candidate, ctx.org_id.as_str(), &reg, None)?;
+                for row in bal.values() {
+                    for (res, money) in &row.money_balances {
+                        if money.minor < 0 {
+                            return Err(ProblemDetails::from_code(
+                                "aifina.register.negative_balance",
+                                format!("negative money balance forbidden in `{reg}.{res}`"),
+                            )
+                            .with_status(409));
+                        }
+                    }
+                    for (res, qty) in &row.qty_balances {
+                        if qty.raw() < 0 {
+                            return Err(ProblemDetails::from_code(
+                                "aifina.register.negative_balance",
+                                format!("negative qty balance forbidden in `{reg}.{res}`"),
+                            )
+                            .with_status(409));
+                        }
+                    }
+                }
+            }
+        }
+        self.movements = candidate;
+        Ok(())
     }
 
-    pub(crate) fn restore(&self, snap: AccumInner) -> Result<(), ProblemDetails> {
-        *self.inner.write().map_err(|_| lock_err())? = snap;
-        Ok(())
+    pub(crate) fn reverse_deltas(
+        &mut self,
+        ctx: &TenantCtx,
+        source_document_id: &DocumentId,
+        reversal_date: BusinessDate,
+    ) -> Result<(), ProblemDetails> {
+        let to_reverse: Vec<AccumulationDelta> = self
+            .movements
+            .iter()
+            .filter(|m| {
+                m.org_id == ctx.org_id.as_str() && m.source_doc_id == source_document_id.as_str()
+            })
+            .map(|m| {
+                let mut rev = m.delta.clone();
+                rev.sign = rev.sign.opposite();
+                rev
+            })
+            .collect();
+        if to_reverse.is_empty() {
+            return Ok(());
+        }
+        self.record_deltas(ctx, source_document_id, reversal_date, to_reverse)
+    }
+}
+
+impl InMemoryAccumulationRegister {
+    pub(crate) fn write(&self) -> Result<RwLockWriteGuard<'_, AccumInner>, ProblemDetails> {
+        self.inner.write().map_err(|_| lock_err())
     }
 
     /// Configures the negative-balance guard mode for `register_key`.
@@ -1450,50 +1645,8 @@ impl AccumulationRegisterPort for InMemoryAccumulationRegister {
         deltas: Vec<AccumulationDelta>,
     ) -> BoxFuture<'a, Result<(), ProblemDetails>> {
         Box::pin(async move {
-            let mut g = self.inner.write().map_err(|_| lock_err())?;
-            let mut candidate = g.movements.clone();
-            let touched_regs: Vec<String> = deltas.iter().map(|d| d.register_key.clone()).collect();
-            for delta in deltas {
-                candidate.push(StoredDelta {
-                    org_id: ctx.org_id.to_string(),
-                    source_doc_id: source_document_id.to_string(),
-                    economic_date,
-                    delta,
-                });
-            }
-            for reg in touched_regs {
-                let mode = g
-                    .guard_modes
-                    .get(&reg)
-                    .copied()
-                    .unwrap_or(BalanceGuardMode::ForbidNegative);
-                if mode == BalanceGuardMode::ForbidNegative {
-                    let bal =
-                        apply_deltas_to_balance_map(&candidate, ctx.org_id.as_str(), &reg, None)?;
-                    for row in bal.values() {
-                        for (res, money) in &row.money_balances {
-                            if money.minor < 0 {
-                                return Err(ProblemDetails::from_code(
-                                    "aifina.register.negative_balance",
-                                    format!("negative money balance forbidden in `{reg}.{res}`"),
-                                )
-                                .with_status(409));
-                            }
-                        }
-                        for (res, qty) in &row.qty_balances {
-                            if qty.raw() < 0 {
-                                return Err(ProblemDetails::from_code(
-                                    "aifina.register.negative_balance",
-                                    format!("negative qty balance forbidden in `{reg}.{res}`"),
-                                )
-                                .with_status(409));
-                            }
-                        }
-                    }
-                }
-            }
-            g.movements = candidate;
-            Ok(())
+            self.write()?
+                .record_deltas(ctx, source_document_id, economic_date, deltas)
         })
     }
 
@@ -1504,26 +1657,8 @@ impl AccumulationRegisterPort for InMemoryAccumulationRegister {
         reversal_date: BusinessDate,
     ) -> BoxFuture<'a, Result<(), ProblemDetails>> {
         Box::pin(async move {
-            let to_reverse: Vec<AccumulationDelta> = {
-                let g = self.inner.read().map_err(|_| lock_err())?;
-                g.movements
-                    .iter()
-                    .filter(|m| {
-                        m.org_id == ctx.org_id.as_str()
-                            && m.source_doc_id == source_document_id.as_str()
-                    })
-                    .map(|m| {
-                        let mut rev = m.delta.clone();
-                        rev.sign = rev.sign.opposite();
-                        rev
-                    })
-                    .collect()
-            };
-            if to_reverse.is_empty() {
-                return Ok(());
-            }
-            self.record_deltas(ctx, source_document_id, reversal_date, to_reverse)
-                .await
+            self.write()?
+                .reverse_deltas(ctx, source_document_id, reversal_date)
         })
     }
 
@@ -1707,14 +1842,32 @@ pub struct InMemoryInfoRegister {
     inner: RwLock<InfoInner>,
 }
 
-impl InMemoryInfoRegister {
-    pub(crate) fn snapshot(&self) -> Result<InfoInner, ProblemDetails> {
-        Ok(self.inner.read().map_err(|_| lock_err())?.clone())
+impl InfoInner {
+    pub(crate) fn write_record(
+        &mut self,
+        ctx: &TenantCtx,
+        record: InfoRegisterWrite,
+    ) -> Result<InfoRegisterEntry, ProblemDetails> {
+        self.seq = self.seq.checked_add(1).ok_or_else(|| {
+            ProblemDetails::from_code("aifina.register.seq_overflow", "info seq overflow")
+        })?;
+        let entry = InfoRegisterEntry {
+            register_key: record.register_key,
+            valid_from: record.valid_from,
+            known_at_ms: 1_700_000_000_000_i64
+                .checked_add(self.seq)
+                .ok_or_else(lock_err)?,
+            dimensions: record.dimensions,
+            values: record.values,
+        };
+        self.entries.push((ctx.org_id.to_string(), entry.clone()));
+        Ok(entry)
     }
+}
 
-    pub(crate) fn restore(&self, snap: InfoInner) -> Result<(), ProblemDetails> {
-        *self.inner.write().map_err(|_| lock_err())? = snap;
-        Ok(())
+impl InMemoryInfoRegister {
+    pub(crate) fn write(&self) -> Result<RwLockWriteGuard<'_, InfoInner>, ProblemDetails> {
+        self.inner.write().map_err(|_| lock_err())
     }
 }
 
@@ -1724,23 +1877,7 @@ impl InfoRegisterPort for InMemoryInfoRegister {
         ctx: &'a TenantCtx,
         record: InfoRegisterWrite,
     ) -> BoxFuture<'a, Result<InfoRegisterEntry, ProblemDetails>> {
-        Box::pin(async move {
-            let mut g = self.inner.write().map_err(|_| lock_err())?;
-            g.seq = g.seq.checked_add(1).ok_or_else(|| {
-                ProblemDetails::from_code("aifina.register.seq_overflow", "info seq overflow")
-            })?;
-            let entry = InfoRegisterEntry {
-                register_key: record.register_key,
-                valid_from: record.valid_from,
-                known_at_ms: 1_700_000_000_000_i64
-                    .checked_add(g.seq)
-                    .ok_or_else(lock_err)?,
-                dimensions: record.dimensions,
-                values: record.values,
-            };
-            g.entries.push((ctx.org_id.to_string(), entry.clone()));
-            Ok(entry)
-        })
+        Box::pin(async move { self.write()?.write_record(ctx, record) })
     }
 
     fn slice_last<'a>(
@@ -2133,10 +2270,10 @@ impl AssetDirectoryPort for InMemoryAssetDirectory {
         asset: AssetRecord,
     ) -> BoxFuture<'a, Result<AssetRecord, ProblemDetails>> {
         Box::pin(async move {
-            self.assets
-                .write()
-                .map_err(|_| lock_err())?
-                .insert((ctx.org_id.to_string(), asset.asset_id.to_string()), asset.clone());
+            self.assets.write().map_err(|_| lock_err())?.insert(
+                (ctx.org_id.to_string(), asset.asset_id.to_string()),
+                asset.clone(),
+            );
             Ok(asset)
         })
     }
@@ -2203,8 +2340,9 @@ impl ReportQueryPort for InMemoryReportEngine {
             match request.report_key.as_str() {
                 "standard.osv" if self.ledger.is_some() => {
                     let ledger = self.ledger.as_ref().ok_or_else(lock_err)?;
-                    let epoch_start = BusinessDate::new(1970, 1, 1)
-                        .map_err(|e| ProblemDetails::from_code("aifina.reporting.invalid", e.to_string()))?;
+                    let epoch_start = BusinessDate::new(1970, 1, 1).map_err(|e| {
+                        ProblemDetails::from_code("aifina.reporting.invalid", e.to_string())
+                    })?;
                     let entries = ledger
                         .list_journal_entries(ctx, epoch_start, request.to_date, None)
                         .await?;
@@ -2219,24 +2357,66 @@ impl ReportQueryPort for InMemoryReportEngine {
                         .into_iter()
                         .map(|r| ReportResultRow {
                             cells: BTreeMap::from([
-                                ("accountCode".to_owned(), ReportCellValue::Text(r.account_code)),
-                                ("openingDebit".to_owned(), ReportCellValue::Money(r.opening_debit)),
-                                ("openingCredit".to_owned(), ReportCellValue::Money(r.opening_credit)),
-                                ("periodDebit".to_owned(), ReportCellValue::Money(r.period_debit)),
-                                ("periodCredit".to_owned(), ReportCellValue::Money(r.period_credit)),
-                                ("closingDebit".to_owned(), ReportCellValue::Money(r.closing_debit)),
-                                ("closingCredit".to_owned(), ReportCellValue::Money(r.closing_credit)),
+                                (
+                                    "accountCode".to_owned(),
+                                    ReportCellValue::Text(r.account_code),
+                                ),
+                                (
+                                    "openingDebit".to_owned(),
+                                    ReportCellValue::Money(r.opening_debit),
+                                ),
+                                (
+                                    "openingCredit".to_owned(),
+                                    ReportCellValue::Money(r.opening_credit),
+                                ),
+                                (
+                                    "periodDebit".to_owned(),
+                                    ReportCellValue::Money(r.period_debit),
+                                ),
+                                (
+                                    "periodCredit".to_owned(),
+                                    ReportCellValue::Money(r.period_credit),
+                                ),
+                                (
+                                    "closingDebit".to_owned(),
+                                    ReportCellValue::Money(r.closing_debit),
+                                ),
+                                (
+                                    "closingCredit".to_owned(),
+                                    ReportCellValue::Money(r.closing_credit),
+                                ),
                             ]),
                         })
                         .collect();
                     let totals = BTreeMap::from([
-                        ("openingDebit".to_owned(), ReportCellValue::Money(osv.total_opening_debit)),
-                        ("openingCredit".to_owned(), ReportCellValue::Money(osv.total_opening_credit)),
-                        ("periodDebit".to_owned(), ReportCellValue::Money(osv.total_period_debit)),
-                        ("periodCredit".to_owned(), ReportCellValue::Money(osv.total_period_credit)),
-                        ("closingDebit".to_owned(), ReportCellValue::Money(osv.total_closing_debit)),
-                        ("closingCredit".to_owned(), ReportCellValue::Money(osv.total_closing_credit)),
-                        ("isBalanced".to_owned(), ReportCellValue::Bool(osv.is_balanced)),
+                        (
+                            "openingDebit".to_owned(),
+                            ReportCellValue::Money(osv.total_opening_debit),
+                        ),
+                        (
+                            "openingCredit".to_owned(),
+                            ReportCellValue::Money(osv.total_opening_credit),
+                        ),
+                        (
+                            "periodDebit".to_owned(),
+                            ReportCellValue::Money(osv.total_period_debit),
+                        ),
+                        (
+                            "periodCredit".to_owned(),
+                            ReportCellValue::Money(osv.total_period_credit),
+                        ),
+                        (
+                            "closingDebit".to_owned(),
+                            ReportCellValue::Money(osv.total_closing_debit),
+                        ),
+                        (
+                            "closingCredit".to_owned(),
+                            ReportCellValue::Money(osv.total_closing_credit),
+                        ),
+                        (
+                            "isBalanced".to_owned(),
+                            ReportCellValue::Bool(osv.is_balanced),
+                        ),
                     ]);
                     return Ok(ReportResultSet {
                         report_key: request.report_key,
@@ -2266,8 +2446,9 @@ impl ReportQueryPort for InMemoryReportEngine {
                             )
                             .with_status(422)
                         })?;
-                    let epoch_start = BusinessDate::new(1970, 1, 1)
-                        .map_err(|e| ProblemDetails::from_code("aifina.reporting.invalid", e.to_string()))?;
+                    let epoch_start = BusinessDate::new(1970, 1, 1).map_err(|e| {
+                        ProblemDetails::from_code("aifina.reporting.invalid", e.to_string())
+                    })?;
                     let entries = ledger
                         .list_journal_entries(ctx, epoch_start, request.to_date, Some(account_code))
                         .await?;
@@ -2284,19 +2465,37 @@ impl ReportQueryPort for InMemoryReportEngine {
                         .into_iter()
                         .map(|l| ReportResultRow {
                             cells: BTreeMap::from([
-                                ("economicDate".to_owned(), ReportCellValue::Date(l.economic_date)),
-                                ("journalEntryId".to_owned(), ReportCellValue::Text(l.journal_entry_id)),
-                                ("sourceDocumentId".to_owned(), ReportCellValue::Text(l.source_document_id.to_string())),
+                                (
+                                    "economicDate".to_owned(),
+                                    ReportCellValue::Date(l.economic_date),
+                                ),
+                                (
+                                    "journalEntryId".to_owned(),
+                                    ReportCellValue::Text(l.journal_entry_id),
+                                ),
+                                (
+                                    "sourceDocumentId".to_owned(),
+                                    ReportCellValue::Text(l.source_document_id.to_string()),
+                                ),
                                 ("debit".to_owned(), ReportCellValue::Money(l.debit)),
                                 ("credit".to_owned(), ReportCellValue::Money(l.credit)),
-                                ("runningBalance".to_owned(), ReportCellValue::Money(l.running_balance)),
+                                (
+                                    "runningBalance".to_owned(),
+                                    ReportCellValue::Money(l.running_balance),
+                                ),
                                 ("memo".to_owned(), ReportCellValue::Text(l.memo)),
                             ]),
                         })
                         .collect();
                     let totals = BTreeMap::from([
-                        ("openingBalance".to_owned(), ReportCellValue::Money(card.opening_balance)),
-                        ("closingBalance".to_owned(), ReportCellValue::Money(card.closing_balance)),
+                        (
+                            "openingBalance".to_owned(),
+                            ReportCellValue::Money(card.opening_balance),
+                        ),
+                        (
+                            "closingBalance".to_owned(),
+                            ReportCellValue::Money(card.closing_balance),
+                        ),
                     ]);
                     return Ok(ReportResultSet {
                         report_key: request.report_key,
@@ -2329,18 +2528,28 @@ impl ReportQueryPort for InMemoryReportEngine {
                     )?;
                     return Ok(ReportResultSet {
                         report_key: request.report_key,
-                        columns: vec!["revenue".to_owned(), "expenses".to_owned(), "netIncome".to_owned()],
+                        columns: vec![
+                            "revenue".to_owned(),
+                            "expenses".to_owned(),
+                            "netIncome".to_owned(),
+                        ],
                         rows: vec![ReportResultRow {
                             cells: BTreeMap::from([
                                 ("revenue".to_owned(), ReportCellValue::Money(pnl.revenue)),
                                 ("expenses".to_owned(), ReportCellValue::Money(pnl.expenses)),
-                                ("netIncome".to_owned(), ReportCellValue::Money(pnl.net_income)),
+                                (
+                                    "netIncome".to_owned(),
+                                    ReportCellValue::Money(pnl.net_income),
+                                ),
                             ]),
                         }],
                         totals: BTreeMap::from([
                             ("revenue".to_owned(), ReportCellValue::Money(pnl.revenue)),
                             ("expenses".to_owned(), ReportCellValue::Money(pnl.expenses)),
-                            ("netIncome".to_owned(), ReportCellValue::Money(pnl.net_income)),
+                            (
+                                "netIncome".to_owned(),
+                                ReportCellValue::Money(pnl.net_income),
+                            ),
                         ]),
                     });
                 }
@@ -2510,43 +2719,45 @@ impl ReportQueryPort for InMemoryReportEngine {
                 }
             }
 
-            let mut out_rows: Vec<ReportResultRow> = if !spec.group_by.is_empty()
-                || !spec.aggregates.is_empty()
-            {
-                let mut groups: BTreeMap<Vec<String>, Vec<&BTreeMap<String, ReportCellValue>>> =
-                    BTreeMap::new();
-                for r in &rows {
-                    let key: Vec<String> = spec
-                        .group_by
-                        .iter()
-                        .map(|g| cell_sort_key(r.get(&g.field)))
-                        .collect();
-                    groups.entry(key).or_default().push(r);
-                }
-                let mut grouped = Vec::with_capacity(groups.len());
-                for items in groups.into_values() {
-                    let Some(first) = items.first() else {
-                        continue;
-                    };
-                    let mut cells = BTreeMap::new();
-                    for g in &spec.group_by {
-                        cells.insert(
-                            g.field.clone(),
-                            first.get(&g.field).cloned().unwrap_or(ReportCellValue::Null),
-                        );
+            let mut out_rows: Vec<ReportResultRow> =
+                if !spec.group_by.is_empty() || !spec.aggregates.is_empty() {
+                    let mut groups: BTreeMap<Vec<String>, Vec<&BTreeMap<String, ReportCellValue>>> =
+                        BTreeMap::new();
+                    for r in &rows {
+                        let key: Vec<String> = spec
+                            .group_by
+                            .iter()
+                            .map(|g| cell_sort_key(r.get(&g.field)))
+                            .collect();
+                        groups.entry(key).or_default().push(r);
                     }
-                    for agg in &spec.aggregates {
-                        let val = compute_dsl_aggregate(agg, &items)?;
-                        cells.insert(agg.output_key.clone(), val);
+                    let mut grouped = Vec::with_capacity(groups.len());
+                    for items in groups.into_values() {
+                        let Some(first) = items.first() else {
+                            continue;
+                        };
+                        let mut cells = BTreeMap::new();
+                        for g in &spec.group_by {
+                            cells.insert(
+                                g.field.clone(),
+                                first
+                                    .get(&g.field)
+                                    .cloned()
+                                    .unwrap_or(ReportCellValue::Null),
+                            );
+                        }
+                        for agg in &spec.aggregates {
+                            let val = compute_dsl_aggregate(agg, &items)?;
+                            cells.insert(agg.output_key.clone(), val);
+                        }
+                        grouped.push(ReportResultRow { cells });
                     }
-                    grouped.push(ReportResultRow { cells });
-                }
-                grouped
-            } else {
-                rows.into_iter()
-                    .map(|cells| ReportResultRow { cells })
-                    .collect()
-            };
+                    grouped
+                } else {
+                    rows.into_iter()
+                        .map(|cells| ReportResultRow { cells })
+                        .collect()
+                };
 
             let limit = usize::try_from(spec.max_rows.max(1)).unwrap_or(500);
             out_rows.truncate(limit);
@@ -2565,9 +2776,10 @@ fn json_to_report_cell(v: &serde_json::Value) -> ReportCellValue {
     match v {
         serde_json::Value::Null => ReportCellValue::Null,
         serde_json::Value::Bool(b) => ReportCellValue::Bool(*b),
-        serde_json::Value::Number(n) => n
-            .as_i64()
-            .map_or_else(|| ReportCellValue::Text(n.to_string()), ReportCellValue::Int),
+        serde_json::Value::Number(n) => n.as_i64().map_or_else(
+            || ReportCellValue::Text(n.to_string()),
+            ReportCellValue::Int,
+        ),
         serde_json::Value::String(s) => ReportCellValue::Text(s.clone()),
         other => ReportCellValue::Text(other.to_string()),
     }
@@ -2782,5 +2994,49 @@ impl PrintFormPort for InMemoryPrintRenderer {
                 .push(receipt.clone());
             Ok(receipt)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TestActorBuilder;
+
+    #[test]
+    fn version_overflow_leaves_draft_intact() -> Result<(), Box<dyn std::error::Error>> {
+        let (ctx, _) = TestActorBuilder::owner().build_pair();
+        let mut store = DocStoreInner::default();
+        let mut draft = DocumentDraft {
+            id: None,
+            expected_version: None,
+            doc_kind: "comp.test_doc".to_owned(),
+            economic_date: BusinessDate::new(2026, 3, 1)?,
+            party_id: None,
+            currency: CurrencyCode::USD,
+            total: Money::new(100, CurrencyCode::USD)?,
+            required_capability: None,
+            header: serde_json::json!({}),
+            lines: vec![],
+        };
+        let mut original = store.save_draft(&ctx, draft.clone())?;
+        original.version = u32::MAX;
+        let key = (ctx.org_id.to_string(), original.id.to_string());
+        store.docs.insert(key.clone(), original.clone());
+
+        draft.id = Some(original.id.clone());
+        draft.expected_version = Some(u32::MAX);
+        draft.header = serde_json::json!({"changed": true});
+        assert!(store.save_draft(&ctx, draft).is_err());
+        assert_eq!(store.docs.get(&key), Some(&original));
+
+        let transition = DocumentStatusTransition::new(
+            original.id.clone(),
+            original.status,
+            original.version,
+            DocumentStatus::Validated,
+        );
+        assert!(store.transition_status(&ctx, transition).is_err());
+        assert_eq!(store.docs.get(&key), Some(&original));
+        Ok(())
     }
 }

@@ -6,11 +6,13 @@ use std::collections::BTreeMap;
 
 use erp_sdk_core::{BusinessDate, DocumentId, EventEnvelope, Money, ProblemDetails, TenantCtx};
 use erp_sdk_ports::BoxFuture;
-use erp_sdk_workflow::{AccumulationDelta, DocumentStatus, InfoRegisterWrite, LedgerLeg};
+use erp_sdk_workflow::{AccumulationDelta, InfoRegisterWrite, LedgerLeg};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::documents::{DocumentDraft, DocumentLinkRecord, DocumentRecord};
+use crate::documents::{
+    DocumentDraft, DocumentLinkRecord, DocumentRecord, DocumentStatusTransition,
+};
 use crate::ids::JournalEntryId;
 
 // -----------------------------------------------------------------------------
@@ -200,9 +202,9 @@ pub struct PostingTransaction {
     /// Optional document draft to upsert before status transition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upsert_document: Option<DocumentDraft>,
-    /// Optional document status transition `(doc_id, next_status)`.
+    /// Optional transition checked against the state immediately after saving the draft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transition_status: Option<(DocumentId, DocumentStatus)>,
+    pub transition_status: Option<DocumentStatusTransition>,
     /// Optional idempotency key + economic date + balanced ledger legs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub journal_posting: Option<(String, DocumentId, BusinessDate, Vec<LedgerLeg>)>,
@@ -230,6 +232,25 @@ pub struct PostingTransaction {
     /// Integration/domain events enqueued into durable outbox inside the SAME transaction.
     #[serde(default)]
     pub outbox_events: Vec<EventEnvelope>,
+}
+
+impl PostingTransaction {
+    /// Checks document identity and lifecycle rules before applying any writes.
+    pub fn validate_document_ops(&self) -> Result<(), ProblemDetails> {
+        if let Some(tr) = &self.transition_status {
+            if let Some(draft) = &self.upsert_document
+                && draft.id.as_ref() != Some(&tr.document_id)
+            {
+                return Err(ProblemDetails::from_code(
+                    "aifina.validation.invalid_payload",
+                    "transition_status.document_id must match upsert_document.id",
+                )
+                .with_status(422));
+            }
+            tr.validate()?;
+        }
+        Ok(())
+    }
 }
 
 /// Receipt returned after an atomic [`PostingTransaction`] commits.

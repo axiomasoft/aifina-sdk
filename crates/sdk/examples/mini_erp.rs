@@ -826,6 +826,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_PO.to_owned(),
             economic_date: d_po,
             party_id: None,
@@ -848,6 +849,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_RECEIPT.to_owned(),
             economic_date: d_rec,
             party_id: None,
@@ -869,26 +871,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ))?;
 
     let engine = host.lifecycle_engine()?;
-    let move_to_approved = |doc_id: &DocumentId| -> Result<(), Box<dyn std::error::Error>> {
-        erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-            &ctx,
-            doc_id,
-            DocumentStatus::Validated,
-        ))?;
-        erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-            &ctx,
-            doc_id,
-            DocumentStatus::InApproval,
-        ))?;
-        erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-            &ctx,
-            doc_id,
-            DocumentStatus::Approved,
-        ))?;
-        Ok(())
+    let sale_route = engine
+        .approval_route_for(DOC_SALE)
+        .ok_or("missing sale approval route")?;
+    let move_to_approved = |draft: DocumentRecord| -> Result<DocumentRecord, ProblemDetails> {
+        erp_sdk_runtime::block_on_sync(async {
+            let validated = engine
+                .validate_document(&ctx, &draft.id, draft.version)
+                .await?;
+            let submitted = engine
+                .submit_for_approval(&ctx, &draft.id, validated.version)
+                .await?;
+            if submitted.doc_kind == DOC_SALE {
+                let record = VersionedRecord::new(
+                    submitted.id.to_string(),
+                    submitted.version,
+                    0,
+                    None,
+                    "sha256:sale",
+                )?;
+                let mut approval = ApprovalInstance::new(record, sale_route.clone(), 0);
+                approval.complete_step("manager")?;
+                approval.complete_step("director")?;
+                assert!(approval.is_fully_approved());
+            }
+            engine
+                .approve_document(&ctx, &draft.id, submitted.version)
+                .await
+        })
     };
-    move_to_approved(&receipt.id)?;
-    erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &receipt.id, "mini-rec-1"))?;
+    let receipt = move_to_approved(receipt)?;
+    erp_sdk_runtime::block_on_sync(engine.post_document(
+        &ctx,
+        &receipt.id,
+        receipt.version,
+        "mini-rec-1",
+    ))?;
 
     // Check price_list slice_last
     let prices = erp_sdk_runtime::block_on_sync(host.info_registers.slice_last(
@@ -914,6 +932,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_SALE.to_owned(),
             economic_date: d_sale,
             party_id: None,
@@ -934,21 +953,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     ))?;
 
-    // Approval DAG: manager -> director
-    let route = host
-        .host()
-        .approval_route(DOC_SALE)
-        .ok_or("missing sale approval route")?;
-    let mut approval = ApprovalInstance::new(
-        VersionedRecord::new(sale.id.to_string(), 1, 0, None, "sha256:sale")?,
-        route,
-        0,
-    );
-    approval.complete_step("manager")?;
-    approval.complete_step("director")?;
-    assert!(approval.is_fully_approved());
-    move_to_approved(&sale.id)?;
-    erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &sale.id, "mini-sale-1"))?;
+    let sale = move_to_approved(sale)?;
+    erp_sdk_runtime::block_on_sync(engine.post_document(
+        &ctx,
+        &sale.id,
+        sale.version,
+        "mini-sale-1",
+    ))?;
 
     // Return: 4 + 1 = 5 remaining
     let derived_ret = deriv.derive(
@@ -963,6 +974,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_RETURN.to_owned(),
             economic_date: d_ret,
             party_id: None,
@@ -973,8 +985,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             lines: derived_ret.lines,
         },
     ))?;
-    move_to_approved(&ret.id)?;
-    erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &ret.id, "mini-ret-1"))?;
+    let ret = move_to_approved(ret)?;
+    let posted_return = erp_sdk_runtime::block_on_sync(engine.post_document(
+        &ctx,
+        &ret.id,
+        ret.version,
+        "mini-ret-1",
+    ))?;
 
     let stock_dims = BTreeMap::from([
         ("warehouse".to_owned(), "WH-MAIN".to_owned()),
@@ -1100,7 +1117,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!pdf_receipt.artifact_ref.is_empty());
 
     // 8. Red storno reversal of return -> stock returns to 4
-    erp_sdk_runtime::block_on_sync(engine.reverse_document(&ctx, &ret.id, d_rev, "mini-ret-rev"))?;
+    erp_sdk_runtime::block_on_sync(engine.reverse_document(
+        &ctx,
+        &ret.id,
+        posted_return.document.version,
+        d_rev,
+        "mini-ret-rev",
+    ))?;
     assert_register_balance(
         &host,
         &ctx,

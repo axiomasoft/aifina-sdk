@@ -136,9 +136,7 @@ impl DocumentPostingHook for SalesInvoiceHook {
                 .as_str()
                 .and_then(|s| s.parse::<i64>().ok())
                 .ok_or_else(|| aifina_problem("bad_total", 422, "missing total.minor"))?;
-            let cogs_minor = ctx.payload["header"]["cogsMinor"]
-                .as_i64()
-                .unwrap_or(0);
+            let cogs_minor = ctx.payload["header"]["cogsMinor"].as_i64().unwrap_or(0);
             let qty_raw = ctx.payload["lines"][0]["qty_micro"]
                 .as_i64()
                 .unwrap_or(QtyMicro::SCALE);
@@ -210,7 +208,9 @@ impl DocumentPostingHook for SalesInvoiceHook {
     }
 }
 
-fn build_erp_module(with_patch: bool) -> Result<Arc<BuiltAifinaModule>, Box<dyn std::error::Error>> {
+fn build_erp_module(
+    with_patch: bool,
+) -> Result<Arc<BuiltAifinaModule>, Box<dyn std::error::Error>> {
     let mut b = AifinaModuleBuilder::new("erp.core_journeys", "1.0.0")
         .name("Core 1C Journeys")
         .trust_tier(TrustTier::FirstParty)
@@ -303,8 +303,8 @@ fn build_erp_module(with_patch: bool) -> Result<Arc<BuiltAifinaModule>, Box<dyn 
 }
 
 #[test]
-fn scenario_1_onboarding_master_data_and_opening_balances()
--> Result<(), Box<dyn std::error::Error>> {
+fn scenario_1_onboarding_master_data_and_opening_balances() -> Result<(), Box<dyn std::error::Error>>
+{
     let (ctx, snap) = TestActorBuilder::owner().build_pair();
     let host = TestHost::builder(snap)
         .with_aifina_module(build_erp_module(false)?)
@@ -467,6 +467,7 @@ fn scenario_2_procure_to_pay_approval_derivation_budget_and_settlement()
     let po = block_on_sync(host.documents.save_draft(
         &ctx,
         DocumentDraft {
+            expected_version: None,
             id: None,
             doc_kind: DOC_PO.to_owned(),
             economic_date: d1,
@@ -481,7 +482,9 @@ fn scenario_2_procure_to_pay_approval_derivation_budget_and_settlement()
     let handoff = DraftHandoffState::Draft.submit(po.version)?;
     let _accepted = handoff.accept(po.version)?;
 
-    let route = engine.approval_route_for(DOC_PO).ok_or("missing PO route")?;
+    let route = engine
+        .approval_route_for(DOC_PO)
+        .ok_or("missing PO route")?;
     assert_eq!(
         route
             .ready_nodes(&BTreeSet::new())
@@ -500,13 +503,8 @@ fn scenario_2_procure_to_pay_approval_derivation_budget_and_settlement()
     );
 
     // 2. Partial derivation PO -> GR (2 of 5 already closed -> GR gets 3).
-    let gr = block_on_sync(engine.derive_document(
-        &ctx,
-        &po.id,
-        DOC_GR,
-        d2,
-        &[QtyMicro(2_000_000)],
-    ))?;
+    let gr =
+        block_on_sync(engine.derive_document(&ctx, &po.id, DOC_GR, d2, &[QtyMicro(2_000_000)]))?;
     assert_eq!(gr.lines[0]["qty_micro"], 3_000_000);
     assert_eq!(
         block_on_sync(host.derivations.list_children(&ctx, &po.id))?.len(),
@@ -514,8 +512,8 @@ fn scenario_2_procure_to_pay_approval_derivation_budget_and_settlement()
     );
 
     // 3. Post GR -> Dt 41.01 1000.00 + Dt 19.03 200.00 = Ct 60.01 1200.00 + stock 3 pcs.
-    block_on_sync(host.documents.transition_status(&ctx, &gr.id, DocumentStatus::Validated))?;
-    block_on_sync(engine.post_document(&ctx, &gr.id, "post-gr-001"))?;
+    let gr = block_on_sync(engine.validate_document(&ctx, &gr.id, gr.version))?;
+    block_on_sync(engine.post_document(&ctx, &gr.id, gr.version, "post-gr-001"))?;
     assert_account_balance(&host, &ctx, "41.01", d2, Money::new(100_000, rub)?)?;
     assert_account_balance(&host, &ctx, "19.03", d2, Money::new(20_000, rub)?)?;
     assert_account_balance(&host, &ctx, "60.01", d2, Money::new(-120_000, rub)?)?;
@@ -566,7 +564,10 @@ fn scenario_2_procure_to_pay_approval_derivation_budget_and_settlement()
             purpose: "Pay GR".to_owned(),
         },
     ))?;
-    let paid = block_on_sync(host.treasury.transition_payment_request(&ctx, &pr.id, "paid"))?;
+    let paid = block_on_sync(
+        host.treasury
+            .transition_payment_request(&ctx, &pr.id, "paid"),
+    )?;
     assert_eq!(paid.status, "paid");
 
     let (allocs, adv) = allocate_fifo(
@@ -603,6 +604,7 @@ fn scenario_3_order_to_cash_fifo_costing_oversell_guard_and_red_storno()
     let gr = block_on_sync(host.documents.save_draft(
         &ctx,
         DocumentDraft {
+            expected_version: None,
             id: None,
             doc_kind: DOC_GR.to_owned(),
             economic_date: d1,
@@ -614,22 +616,20 @@ fn scenario_3_order_to_cash_fifo_costing_oversell_guard_and_red_storno()
             lines: vec![json!({"sku": "SKU-LAP", "qty_micro": 5_000_000})],
         },
     ))?;
-    block_on_sync(host.documents.transition_status(&ctx, &gr.id, DocumentStatus::Validated))?;
-    block_on_sync(engine.post_document(&ctx, &gr.id, "s3-gr-1"))?;
+    let gr = block_on_sync(engine.validate_document(&ctx, &gr.id, gr.version))?;
+    block_on_sync(engine.post_document(&ctx, &gr.id, gr.version, "s3-gr-1"))?;
 
     // FIFO costing picks older lot first.
     let alloc = FifoCostingStrategy.allocate_issue(
-        &[
-            StockLot {
-                lot_id: "lot_old".to_owned(),
-                item_id: "SKU-LAP".to_owned(),
-                warehouse_id: "WH-1".to_owned(),
-                received_on: d1,
-                remaining_qty: QtyMicro(5_000_000),
-                remaining_cost: Money::new(50_000, rub)?,
-                tracking: None,
-            },
-        ],
+        &[StockLot {
+            lot_id: "lot_old".to_owned(),
+            item_id: "SKU-LAP".to_owned(),
+            warehouse_id: "WH-1".to_owned(),
+            received_on: d1,
+            remaining_qty: QtyMicro(5_000_000),
+            remaining_cost: Money::new(50_000, rub)?,
+            tracking: None,
+        }],
         QtyMicro(2_000_000),
         rub,
         None,
@@ -640,6 +640,7 @@ fn scenario_3_order_to_cash_fifo_costing_oversell_guard_and_red_storno()
     let bad_sale = block_on_sync(host.documents.save_draft(
         &ctx,
         DocumentDraft {
+            expected_version: None,
             id: None,
             doc_kind: DOC_SALE.to_owned(),
             economic_date: d2,
@@ -651,8 +652,11 @@ fn scenario_3_order_to_cash_fifo_costing_oversell_guard_and_red_storno()
             lines: vec![json!({"sku": "SKU-LAP", "qty_micro": 10_000_000})],
         },
     ))?;
-    block_on_sync(host.documents.transition_status(&ctx, &bad_sale.id, DocumentStatus::Validated))?;
-    assert!(block_on_sync(engine.post_document(&ctx, &bad_sale.id, "s3-bad-sale")).is_err());
+    let bad_sale = block_on_sync(engine.validate_document(&ctx, &bad_sale.id, bad_sale.version))?;
+    assert!(
+        block_on_sync(engine.post_document(&ctx, &bad_sale.id, bad_sale.version, "s3-bad-sale"))
+            .is_err()
+    );
     // Stock unchanged at 5, AR 62.01 unchanged at 0!
     assert_account_balance(&host, &ctx, "62.01", d2, Money::zero(rub))?;
     assert_register_balance(
@@ -669,6 +673,7 @@ fn scenario_3_order_to_cash_fifo_costing_oversell_guard_and_red_storno()
     let sale = block_on_sync(host.documents.save_draft(
         &ctx,
         DocumentDraft {
+            expected_version: None,
             id: None,
             doc_kind: DOC_SALE.to_owned(),
             economic_date: d2,
@@ -680,8 +685,8 @@ fn scenario_3_order_to_cash_fifo_costing_oversell_guard_and_red_storno()
             lines: vec![json!({"sku": "SKU-LAP", "qty_micro": 2_000_000})],
         },
     ))?;
-    block_on_sync(host.documents.transition_status(&ctx, &sale.id, DocumentStatus::Validated))?;
-    block_on_sync(engine.post_document(&ctx, &sale.id, "s3-sale-1"))?;
+    let sale = block_on_sync(engine.validate_document(&ctx, &sale.id, sale.version))?;
+    let posted = block_on_sync(engine.post_document(&ctx, &sale.id, sale.version, "s3-sale-1"))?;
     assert_register_balance(
         &host,
         &ctx,
@@ -691,7 +696,13 @@ fn scenario_3_order_to_cash_fifo_costing_oversell_guard_and_red_storno()
         d2,
         QtyMicro(3_000_000),
     )?;
-    block_on_sync(engine.reverse_document(&ctx, &sale.id, d3, "s3-rev-sale-1"))?;
+    block_on_sync(engine.reverse_document(
+        &ctx,
+        &sale.id,
+        posted.document.version,
+        d3,
+        "s3-rev-sale-1",
+    ))?;
     assert_register_balance(
         &host,
         &ctx,
@@ -766,7 +777,14 @@ fn scenario_4_fixed_assets_stocktake_sod_and_period_close_lock()
         ],
     )?;
     assert!(!report.ready_to_close);
-    assert!(acknowledge_warning(&report, "ledger_unbalanced", &report.readiness_digest_sha256).is_err());
+    assert!(
+        acknowledge_warning(
+            &report,
+            "ledger_unbalanced",
+            &report.readiness_digest_sha256
+        )
+        .is_err()
+    );
     assert!(acknowledge_warning(&report, "unposted_draft", "bad_digest").is_err());
 
     // Close May via SettingsStorePort.
@@ -780,6 +798,7 @@ fn scenario_4_fixed_assets_stocktake_sod_and_period_close_lock()
     let locked_doc = block_on_sync(host.documents.save_draft(
         &ctx,
         DocumentDraft {
+            expected_version: None,
             id: None,
             doc_kind: DOC_GR.to_owned(),
             economic_date: d_may,
@@ -791,9 +810,10 @@ fn scenario_4_fixed_assets_stocktake_sod_and_period_close_lock()
             lines: vec![json!({"sku": "SKU-LAP", "qty_micro": 1_000_000})],
         },
     ))?;
-    block_on_sync(host.documents.transition_status(&ctx, &locked_doc.id, DocumentStatus::Validated))?;
+    let locked_doc =
+        block_on_sync(engine.validate_document(&ctx, &locked_doc.id, locked_doc.version))?;
     assert_eq!(
-        block_on_sync(engine.post_document(&ctx, &locked_doc.id, "s4-locked"))
+        block_on_sync(engine.post_document(&ctx, &locked_doc.id, locked_doc.version, "s4-locked"))
             .err()
             .map(|e| e.code),
         Some("aifina.documents.period_closed".to_owned())
@@ -803,6 +823,7 @@ fn scenario_4_fixed_assets_stocktake_sod_and_period_close_lock()
     let open_doc = block_on_sync(host.documents.save_draft(
         &ctx,
         DocumentDraft {
+            expected_version: None,
             id: None,
             doc_kind: DOC_GR.to_owned(),
             economic_date: d_jun,
@@ -814,8 +835,8 @@ fn scenario_4_fixed_assets_stocktake_sod_and_period_close_lock()
             lines: vec![json!({"sku": "SKU-LAP", "qty_micro": 1_000_000})],
         },
     ))?;
-    block_on_sync(host.documents.transition_status(&ctx, &open_doc.id, DocumentStatus::Validated))?;
-    block_on_sync(engine.post_document(&ctx, &open_doc.id, "s4-open"))?;
+    let open_doc = block_on_sync(engine.validate_document(&ctx, &open_doc.id, open_doc.version))?;
+    block_on_sync(engine.post_document(&ctx, &open_doc.id, open_doc.version, "s4-open"))?;
     Ok(())
 }
 
@@ -834,6 +855,7 @@ fn scenario_5_osv_account_card_signed_drilldown_whatif_and_sanitized_export()
     let gr = block_on_sync(host.documents.save_draft(
         &ctx,
         DocumentDraft {
+            expected_version: None,
             id: None,
             doc_kind: DOC_GR.to_owned(),
             economic_date: d1,
@@ -845,8 +867,8 @@ fn scenario_5_osv_account_card_signed_drilldown_whatif_and_sanitized_export()
             lines: vec![json!({"sku": "SKU-LAP", "qty_micro": 4_000_000})],
         },
     ))?;
-    block_on_sync(host.documents.transition_status(&ctx, &gr.id, DocumentStatus::Validated))?;
-    block_on_sync(engine.post_document(&ctx, &gr.id, "s5-gr-1"))?;
+    let gr = block_on_sync(engine.validate_document(&ctx, &gr.id, gr.version))?;
+    block_on_sync(engine.post_document(&ctx, &gr.id, gr.version, "s5-gr-1"))?;
 
     let osv = block_on_sync(host.reports.run_report(
         &ctx,
@@ -857,9 +879,15 @@ fn scenario_5_osv_account_card_signed_drilldown_whatif_and_sanitized_export()
             filters: BTreeMap::from([("currency".to_owned(), json!("RUB"))]),
         },
     ))?;
-    assert_eq!(osv.totals.get("isBalanced"), Some(&ReportCellValue::Bool(true)));
+    assert_eq!(
+        osv.totals.get("isBalanced"),
+        Some(&ReportCellValue::Bool(true))
+    );
 
-    let entries = block_on_sync(host.ledger.list_journal_entries(&ctx, d1, d2, Some("41.01")))?;
+    let entries = block_on_sync(
+        host.ledger
+            .list_journal_entries(&ctx, d1, d2, Some("41.01")),
+    )?;
     let key = [77u8; 32];
     let card = build_account_card(
         &entries,
@@ -874,7 +902,10 @@ fn scenario_5_osv_account_card_signed_drilldown_whatif_and_sanitized_export()
             signing_key: &key,
         }),
     )?;
-    let uri = card.lines[0].drilldown_uri.as_deref().ok_or("missing uri")?;
+    let uri = card.lines[0]
+        .drilldown_uri
+        .as_deref()
+        .ok_or("missing uri")?;
     let payload = DrilldownUri::verify_and_decode(uri, &key)?;
     assert_eq!(payload.scope.account_code, "41.01");
     assert!(DrilldownUri::verify_and_decode(uri, &[78u8; 32]).is_err());
@@ -889,7 +920,10 @@ fn scenario_5_osv_account_card_signed_drilldown_whatif_and_sanitized_export()
     assert_eq!(base["41.01"].minor, 100_000);
 
     // Export sanitizer blocks formula injection and formats exact decimal strings.
-    assert_eq!(sanitize_spreadsheet_cell("=HYPERLINK(\"http://x\")"), "'=HYPERLINK(\"http://x\")");
+    assert_eq!(
+        sanitize_spreadsheet_cell("=HYPERLINK(\"http://x\")"),
+        "'=HYPERLINK(\"http://x\")"
+    );
     assert_eq!(format_minor_decimal(Money::new(100_000, rub)?), "1000.00");
 
     // Typed QueryDslSpec execution over live accumulation register & custom catalog.
@@ -1031,7 +1065,12 @@ fn scenario_6_multi_role_security_extension_patch_and_kill_switch()
         .iter()
         .find(|d| d.key == DOC_SALE)
         .ok_or("missing sales_invoice doc")?;
-    assert!(sale_doc.header_fields.iter().any(|f| f.key == "delivery_note"));
+    assert!(
+        sale_doc
+            .header_fields
+            .iter()
+            .any(|f| f.key == "delivery_note")
+    );
 
     // Owner sees slot contribution; viewer without doc.primary.read sees empty.
     assert!(

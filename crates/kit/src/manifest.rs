@@ -7,8 +7,8 @@ use aifina_sdk_client::{
     HTTP_MIDDLEWARE_ORDER, MONEY_CANARY_MINOR, SUPPORTED_API_VERSION, aifina_g23_content_rules,
 };
 use aifina_sdk_contracts::{
-    CONSUMER_BASELINE_REV, UPSTREAM_ERP_SDK_CRATE_VERSION, UPSTREAM_ERP_SDK_KIT_LABEL,
-    UPSTREAM_ERP_SDK_REV,
+    CONSUMER_BASELINE_REV, RESOLVED_ERP_SDK_REV, UPSTREAM_ERP_SDK_CRATE_VERSION,
+    UPSTREAM_ERP_SDK_KIT_LABEL,
 };
 use erp_sdk_core::{CurrencyCode, WireMoney, canonicalize_jcs_string, scan_json_strict};
 use serde::{Deserialize, Serialize};
@@ -609,8 +609,9 @@ pub fn verify_sdk_package_inputs(
 
     let details = json!({
         "consumerBaselineRev": CONSUMER_BASELINE_REV,
+        "salesOrderContractErpSdkRev": aifina_sdk_contracts::UPSTREAM_ERP_SDK_REV,
         "upstreamErpSdk": {
-            "rev": UPSTREAM_ERP_SDK_REV,
+            "rev": RESOLVED_ERP_SDK_REV,
             "crateVersion": UPSTREAM_ERP_SDK_CRATE_VERSION,
             "kitLabel": UPSTREAM_ERP_SDK_KIT_LABEL,
         },
