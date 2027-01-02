@@ -132,12 +132,14 @@ impl Default for HostExtensionsState {
 /// Managed AiFina extension host wrapping [`ModuleHost`] with AiFina ERP-grade conventions.
 pub struct AifinaHost {
     inner: ModuleHost,
+    clock_fn: Arc<dyn Fn() -> i64 + Send + Sync>,
     extensions: RwLock<HostExtensionsState>,
 }
 
 /// Fluent builder constructing an [`AifinaHost`].
 pub struct AifinaHostBuilder {
     sdk_version: Version,
+    clock_fn: Arc<dyn Fn() -> i64 + Send + Sync>,
     config: RuntimeConfig,
     delivery_mode: DeliveryMode,
     policy_provider: Option<Arc<dyn PolicySnapshotProvider>>,
@@ -164,6 +166,7 @@ impl AifinaHostBuilder {
     pub fn new() -> Self {
         Self {
             sdk_version: Version::new(0, 2, 0),
+            clock_fn: Arc::new(|| 0),
             config: RuntimeConfig::default(),
             delivery_mode: DeliveryMode::StrictFailClosed,
             policy_provider: None,
@@ -177,6 +180,13 @@ impl AifinaHostBuilder {
             enable_default_middleware: true,
             query_max_limit: erp_sdk_core::MAX_PAGE_LIMIT,
         }
+    }
+
+    /// Supplies UTC epoch milliseconds for document lifecycle events.
+    #[must_use]
+    pub fn with_clock(mut self, clock_fn: Arc<dyn Fn() -> i64 + Send + Sync>) -> Self {
+        self.clock_fn = clock_fn;
+        self
     }
 
     /// Sets the host SDK version checked against module `sdk_version_req`.
@@ -333,6 +343,7 @@ impl AifinaHostBuilder {
 
         let host = AifinaHost {
             inner,
+            clock_fn: self.clock_fn,
             extensions: RwLock::new(HostExtensionsState::default()),
         };
         for artifacts in pending_artifacts {
@@ -542,21 +553,26 @@ impl AifinaHost {
     }
 
     /// Constructs a [`DocumentLifecycleEngine`] wired to the host's DI domain ports and all
-    /// registered posting hooks.
+    /// registered posting hooks, approval routes and clock.
     pub fn lifecycle_engine(&self) -> Result<DocumentLifecycleEngine, ProblemDetails> {
         let di = self.inner.services();
         let mut engine = DocumentLifecycleEngine::new(
             di.resolve_required::<dyn DocumentStorePort>("domain.documents")?,
             di.resolve_required::<dyn DomainTxManagerPort>("domain.tx_manager")?,
-            self.inner.event_bus(),
-        );
+        )
+        .with_clock(Arc::clone(&self.clock_fn));
         if let Some(deriv) = di.resolve::<dyn DocumentDerivationPort>() {
             engine = engine.with_derivations(deriv);
         }
-        if let Ok(ext) = self.extensions.read() {
-            for hook in &ext.posting_hooks {
-                engine.register_hook(Arc::clone(hook))?;
-            }
+        let ext = self.extensions.read().map_err(|_| {
+            ProblemDetails::from_code("aifina.infra.lock_poisoned", "extensions lock poisoned")
+                .with_status(500)
+        })?;
+        if !ext.approval_routes.is_empty() {
+            engine = engine.with_approval_routes(ext.approval_routes.clone());
+        }
+        for hook in &ext.posting_hooks {
+            engine.register_hook(Arc::clone(hook))?;
         }
         Ok(engine)
     }

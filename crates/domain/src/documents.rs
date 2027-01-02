@@ -49,11 +49,38 @@ pub struct DocumentStatusTransition {
     pub expected_status: DocumentStatus,
     /// Revision observed by the caller.
     pub expected_version: u32,
+    /// Optional metadata document kind bound atomically inside the SQL `UPDATE ... WHERE`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_doc_kind: Option<String>,
     /// Requested lifecycle status.
     pub next_status: DocumentStatus,
 }
 
 impl DocumentStatusTransition {
+    /// Compares the observed status and revision before applying the next status.
+    #[must_use]
+    pub const fn new(
+        document_id: DocumentId,
+        expected_status: DocumentStatus,
+        expected_version: u32,
+        next_status: DocumentStatus,
+    ) -> Self {
+        Self {
+            document_id,
+            expected_status,
+            expected_version,
+            expected_doc_kind: None,
+            next_status,
+        }
+    }
+
+    /// Restricts the transition to a single metadata document kind.
+    #[must_use]
+    pub fn with_expected_doc_kind(mut self, doc_kind: impl Into<String>) -> Self {
+        self.expected_doc_kind = Some(doc_kind.into());
+        self
+    }
+
     /// Validates non-zero version first (`422`), then delegates matrix check to `erp-sdk` (`409`).
     pub fn validate(&self) -> Result<(), ProblemDetails> {
         if self.expected_version == 0 {
@@ -147,8 +174,8 @@ pub trait DocumentStorePort: Send + Sync {
         draft: DocumentDraft,
     ) -> BoxFuture<'a, Result<DocumentRecord, ProblemDetails>>;
 
-    /// Validates the request and atomically matches status and version before incrementing
-    /// the version. Missing documents return `404`, mismatches `409`.
+    /// Atomically checks kind, status and version before incrementing the version.
+    /// Missing documents and kind mismatches return `404`. Status or version conflicts return `409`.
     fn transition_status<'a>(
         &'a self,
         ctx: &'a TenantCtx,

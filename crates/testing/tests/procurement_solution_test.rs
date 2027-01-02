@@ -234,16 +234,9 @@ fn full_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
             lines: vec![],
         },
     ))?;
-    erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-        &ctx,
-        DocumentStatusTransition {
-            document_id: doc.id.clone(),
-            expected_status: doc.status,
-            expected_version: doc.version,
-            next_status: DocumentStatus::Validated,
-        },
-    ))?;
-    let posted = erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &doc.id, "p1"))?;
+    let doc = erp_sdk_runtime::block_on_sync(engine.validate_document(&ctx, &doc.id, doc.version))?;
+    let posted =
+        erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &doc.id, doc.version, "p1"))?;
     assert_eq!(posted.document.status, DocumentStatus::Posted);
     assert_eq!(posted.document.version, 3);
     assert_eq!(posted.link_count, 1);
@@ -310,17 +303,10 @@ fn full_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
             lines: vec![],
         },
     ))?;
-    erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-        &ctx,
-        DocumentStatusTransition {
-            document_id: doc2.id.clone(),
-            expected_status: doc2.status,
-            expected_version: doc2.version,
-            next_status: DocumentStatus::Validated,
-        },
-    ))?;
+    let doc2 =
+        erp_sdk_runtime::block_on_sync(engine.validate_document(&ctx, &doc2.id, doc2.version))?;
     assert_eq!(
-        erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &doc2.id, "p2"))
+        erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &doc2.id, doc2.version, "p2"))
             .err()
             .ok_or("expected capability disabled error")?
             .code
@@ -333,8 +319,13 @@ fn full_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
     assert_eq!(doc2_after.version, 2);
 
     // Reverse original doc -> GL & stock register return strictly to zero.
-    let reversed =
-        erp_sdk_runtime::block_on_sync(engine.reverse_document(&ctx, &doc.id, d2, "rev-p1"))?;
+    let reversed = erp_sdk_runtime::block_on_sync(engine.reverse_document(
+        &ctx,
+        &doc.id,
+        posted.document.version,
+        d2,
+        "rev-p1",
+    ))?;
     assert_eq!(reversed.document.status, DocumentStatus::Reversed);
     assert_eq!(reversed.document.version, 4);
     assert_ledger_balanced(&host, &ctx, d1, d2)?;
@@ -387,29 +378,28 @@ fn lifecycle_requires_manager_and_committed_document() -> Result<(), Box<dyn std
             lines: vec![],
         },
     ))?;
-    let incomplete = DocumentLifecycleEngine::new(
-        host.documents.clone(),
-        Arc::new(MissingDocumentManager),
-        host.host().event_bus(),
-    );
+    let incomplete =
+        DocumentLifecycleEngine::new(host.documents.clone(), Arc::new(MissingDocumentManager))
+            .with_derivations(host.derivations.clone());
     incomplete.register_hook(Arc::new(ReceiptHook))?;
     let events_before = host.spy_events.captured().len();
     for status in [DocumentStatus::Validated, DocumentStatus::Posted] {
         doc = block_on_sync(host.documents.transition_status(
             &ctx,
-            DocumentStatusTransition {
-                document_id: doc.id.clone(),
-                expected_status: doc.status,
-                expected_version: doc.version,
-                next_status: status,
-            },
+            DocumentStatusTransition::new(doc.id.clone(), doc.status, doc.version, status),
         ))?;
         let result = if status == DocumentStatus::Validated {
-            block_on_sync(incomplete.post_document(&ctx, &doc.id, "missing-manager-post"))
+            block_on_sync(incomplete.post_document(
+                &ctx,
+                &doc.id,
+                doc.version,
+                "missing-manager-post",
+            ))
         } else {
             block_on_sync(incomplete.reverse_document(
                 &ctx,
                 &doc.id,
+                doc.version,
                 date,
                 "missing-manager-reverse",
             ))

@@ -314,37 +314,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(tax_res.gross, Money::new(120_000, rub)?);
 
     // Move document through validation + approval DAG.
-    let advance = |doc: &DocumentRecord, next_status| {
-        erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-            &ctx,
-            DocumentStatusTransition {
-                document_id: doc.id.clone(),
-                expected_status: doc.status,
-                expected_version: doc.version,
-                next_status,
-            },
-        ))
-    };
-    let validated = advance(&draft, DocumentStatus::Validated)?;
-    let in_approval = advance(&validated, DocumentStatus::InApproval)?;
-    let route = host
-        .host()
-        .approval_route(DOC_KIND)
+    let engine = host.lifecycle_engine()?;
+    let validated =
+        erp_sdk_runtime::block_on_sync(engine.validate_document(&ctx, &draft.id, draft.version))?;
+    let in_approval = erp_sdk_runtime::block_on_sync(engine.submit_for_approval(
+        &ctx,
+        &draft.id,
+        validated.version,
+    ))?;
+    let route = engine
+        .approval_route_for(DOC_KIND)
+        .cloned()
         .ok_or("missing approval route")?;
     let mut approval = ApprovalInstance::new(
-        VersionedRecord::new(draft.id.to_string(), 1, 0, None, "sha256:draft")?,
+        VersionedRecord::new(
+            draft.id.to_string(),
+            in_approval.version,
+            0,
+            None,
+            "sha256:draft",
+        )?,
         route,
         0,
     );
     approval.complete_step("manager")?;
     approval.complete_step("cfo")?;
     assert!(approval.is_fully_approved());
-    advance(&in_approval, DocumentStatus::Approved)?;
+    let approved = erp_sdk_runtime::block_on_sync(engine.approve_document(
+        &ctx,
+        &draft.id,
+        in_approval.version,
+    ))?;
 
     // Post via DocumentLifecycleEngine: Dt 41.01 (100k) + Dt 19.03 (20k) = Ct 60.01 (120k) + stock + price + link.
-    let engine = host.lifecycle_engine()?;
-    let posted =
-        erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &draft.id, "gr-post-1"))?;
+    let posted = erp_sdk_runtime::block_on_sync(engine.post_document(
+        &ctx,
+        &draft.id,
+        approved.version,
+        "gr-post-1",
+    ))?;
     println!(
         "posted doc={} journal={:?}",
         posted.document.number, posted.journal_entry_id
@@ -378,7 +386,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Reverse with exact red storno -> ledger and stock return strictly to zero.
     let rev_date = BusinessDate::new(2026, 5, 11)?;
-    erp_sdk_runtime::block_on_sync(engine.reverse_document(&ctx, &draft.id, rev_date, "gr-rev-1"))?;
+    erp_sdk_runtime::block_on_sync(engine.reverse_document(
+        &ctx,
+        &draft.id,
+        posted.document.version,
+        rev_date,
+        "gr-rev-1",
+    ))?;
     assert_ledger_balanced(&host, &ctx, date, rev_date)?;
     assert_account_balance(&host, &ctx, "41.01", rev_date, Money::zero(rub))?;
     assert_register_balance(

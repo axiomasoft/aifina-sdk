@@ -735,8 +735,8 @@ fn document_conflict(doc: &DocumentRecord, reason: &str) -> ProblemDetails {
     ProblemDetails::from_code(
         "aifina.concurrency.version_conflict",
         format!(
-            "{reason} for {}, actual status {:?}, version {}, kind {}",
-            doc.id, doc.status, doc.version, doc.doc_kind
+            "{reason} for {}, actual status {:?}, version {}",
+            doc.id, doc.status, doc.version
         ),
     )
     .with_status(409)
@@ -750,6 +750,22 @@ fn next_version(doc: &DocumentRecord) -> Result<u32, ProblemDetails> {
 }
 
 impl DocStoreInner {
+    pub(crate) fn check_expected_kind(
+        &self,
+        ctx: &TenantCtx,
+        transition: &DocumentStatusTransition,
+    ) -> Result<(), ProblemDetails> {
+        if let Some(kind) = transition.expected_doc_kind.as_deref()
+            && let Some(existing) = self
+                .docs
+                .get(&(ctx.org_id.to_string(), transition.document_id.to_string()))
+            && existing.doc_kind != kind
+        {
+            return Err(document_not_found());
+        }
+        Ok(())
+    }
+
     pub(crate) fn save_draft(
         &mut self,
         ctx: &TenantCtx,
@@ -835,7 +851,16 @@ impl DocStoreInner {
     ) -> Result<DocumentRecord, ProblemDetails> {
         transition.validate()?;
         let key = (ctx.org_id.to_string(), transition.document_id.to_string());
-        let doc = self.docs.get_mut(&key).ok_or_else(document_not_found)?;
+        let doc = self
+            .docs
+            .get_mut(&key)
+            .filter(|doc| {
+                transition
+                    .expected_doc_kind
+                    .as_deref()
+                    .is_none_or(|k| doc.doc_kind == k)
+            })
+            .ok_or_else(document_not_found)?;
         if doc.status != transition.expected_status || doc.version != transition.expected_version {
             return Err(document_conflict(doc, "transition precondition failed"));
         }
@@ -2069,12 +2094,12 @@ mod tests {
         assert!(store.save_draft(&ctx, draft).is_err());
         assert_eq!(store.docs.get(&key), Some(&original));
 
-        let transition = DocumentStatusTransition {
-            document_id: original.id.clone(),
-            expected_status: original.status,
-            expected_version: original.version,
-            next_status: DocumentStatus::Validated,
-        };
+        let transition = DocumentStatusTransition::new(
+            original.id.clone(),
+            original.status,
+            original.version,
+            DocumentStatus::Validated,
+        );
         assert!(store.transition_status(&ctx, transition).is_err());
         assert_eq!(store.docs.get(&key), Some(&original));
         Ok(())
