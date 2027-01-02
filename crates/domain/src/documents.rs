@@ -39,12 +39,48 @@ pub struct DocumentRecord {
     pub version: u32,
 }
 
+/// Checked compare-and-swap transition request for a document's lifecycle status.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentStatusTransition {
+    /// Document in the caller's organization.
+    pub document_id: DocumentId,
+    /// Lifecycle status observed by the caller.
+    pub expected_status: DocumentStatus,
+    /// Revision observed by the caller.
+    pub expected_version: u32,
+    /// Requested lifecycle status.
+    pub next_status: DocumentStatus,
+}
+
+impl DocumentStatusTransition {
+    /// Validates non-zero version first (`422`), then delegates matrix check to `erp-sdk` (`409`).
+    pub fn validate(&self) -> Result<(), ProblemDetails> {
+        if self.expected_version == 0 {
+            return Err(ProblemDetails::from_code(
+                "aifina.validation.invalid_version",
+                "expectedVersion must be greater than zero",
+            )
+            .with_status(422));
+        }
+        self.expected_status.transition_to(self.next_status)?;
+        Ok(())
+    }
+}
+
 /// Input payload for creating or updating a draft document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentDraft {
-    /// Optional existing document ID when updating a draft.
+    /// Optional caller-supplied ID on creation, required on update.
     pub id: Option<DocumentId>,
+    /// `None` creates a `Draft` at version 1. An ID already present in this organization
+    /// returns `409 aifina.concurrency.version_conflict`.
+    /// `Some(v)` updates an existing `Draft` only. Requires an ID and `v >= 1` (`422`).
+    /// A missing document returns `404`. A non-Draft status, different `doc_kind` or
+    /// version mismatch returns `409`. Success increments the version with `checked_add(1)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_version: Option<u32>,
     /// Metadata document kind key.
     pub doc_kind: String,
     /// Economic calendar date.
@@ -111,12 +147,12 @@ pub trait DocumentStorePort: Send + Sync {
         draft: DocumentDraft,
     ) -> BoxFuture<'a, Result<DocumentRecord, ProblemDetails>>;
 
-    /// Transitions a document's status using checked lifecycle rules.
+    /// Validates the request and atomically matches status and version before incrementing
+    /// the version. Missing documents return `404`, mismatches `409`.
     fn transition_status<'a>(
         &'a self,
         ctx: &'a TenantCtx,
-        id: &'a DocumentId,
-        next_status: DocumentStatus,
+        transition: DocumentStatusTransition,
     ) -> BoxFuture<'a, Result<DocumentRecord, ProblemDetails>>;
 
     /// Queries documents with pagination.

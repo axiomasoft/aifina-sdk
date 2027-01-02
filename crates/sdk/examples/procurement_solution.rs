@@ -10,6 +10,8 @@
 //! - Multi-leg balanced `PostingCommitPlan` hook (`Dt 41.01 + Dt 19.03 = Ct 60.01`)
 //! - Reading core directories via DI, tax calculation, posting, printing, reporting, and red-storno!
 
+#![forbid(unsafe_code)]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -287,6 +289,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_KIND.to_owned(),
             economic_date: date,
             party_id: Some(PartyId::from_parts(1_700_000_000_000, 0, 10)),
@@ -311,16 +314,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(tax_res.gross, Money::new(120_000, rub)?);
 
     // Move document through validation + approval DAG.
-    erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-        &ctx,
-        &draft.id,
-        DocumentStatus::Validated,
-    ))?;
-    erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-        &ctx,
-        &draft.id,
-        DocumentStatus::InApproval,
-    ))?;
+    let advance = |doc: &DocumentRecord, next_status| {
+        erp_sdk_runtime::block_on_sync(host.documents.transition_status(
+            &ctx,
+            DocumentStatusTransition {
+                document_id: doc.id.clone(),
+                expected_status: doc.status,
+                expected_version: doc.version,
+                next_status,
+            },
+        ))
+    };
+    let validated = advance(&draft, DocumentStatus::Validated)?;
+    let in_approval = advance(&validated, DocumentStatus::InApproval)?;
     let route = host
         .host()
         .approval_route(DOC_KIND)
@@ -333,11 +339,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     approval.complete_step("manager")?;
     approval.complete_step("cfo")?;
     assert!(approval.is_fully_approved());
-    erp_sdk_runtime::block_on_sync(host.documents.transition_status(
-        &ctx,
-        &draft.id,
-        DocumentStatus::Approved,
-    ))?;
+    advance(&in_approval, DocumentStatus::Approved)?;
 
     // Post via DocumentLifecycleEngine: Dt 41.01 (100k) + Dt 19.03 (20k) = Ct 60.01 (120k) + stock + price + link.
     let engine = host.lifecycle_engine()?;

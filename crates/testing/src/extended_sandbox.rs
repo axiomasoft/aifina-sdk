@@ -1,16 +1,15 @@
 //! In-memory implementations of `CalculationRegisterPort`, `SettingsStorePort`,
 //! `DocumentDerivationPort`, `OutboxPublisherPort`, and atomic `DomainTxManagerPort`
-//! (with full snapshot/rollback on any mid-transaction failure).
+//! with staged writes and atomic publication across all participating stores.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 use aifina_sdk_domain::ids::JournalEntryId;
 use aifina_sdk_domain::{
-    AccumulationRegisterPort, CalculationRegisterPort, CalculationRegisterRecord,
-    DocumentDerivationLink, DocumentDerivationPort, DocumentStorePort, DomainTxManagerPort,
-    DomainTxReceipt, InfoRegisterPort, JournalPostRequest, LedgerPostingPort, OutboxPublisherPort,
-    PostingTransaction, SettingRecord, SettingsStorePort,
+    CalculationRegisterPort, CalculationRegisterRecord, DocumentDerivationLink,
+    DocumentDerivationPort, DomainTxManagerPort, DomainTxReceipt, JournalPostRequest,
+    OutboxPublisherPort, PostingTransaction, SettingRecord, SettingsStorePort,
 };
 use erp_sdk_core::{BusinessDate, DocumentId, EventEnvelope, Money, ProblemDetails, TenantCtx};
 use erp_sdk_ports::BoxFuture;
@@ -37,22 +36,6 @@ fn scope_key(ctx: &TenantCtx) -> String {
 #[derive(Default)]
 pub struct InMemoryCalculationRegister {
     records: RwLock<Vec<(String, CalculationRegisterRecord)>>,
-}
-
-impl InMemoryCalculationRegister {
-    pub(crate) fn snapshot(
-        &self,
-    ) -> Result<Vec<(String, CalculationRegisterRecord)>, ProblemDetails> {
-        Ok(self.records.read().map_err(|_| lock_err())?.clone())
-    }
-
-    pub(crate) fn restore(
-        &self,
-        snap: Vec<(String, CalculationRegisterRecord)>,
-    ) -> Result<(), ProblemDetails> {
-        *self.records.write().map_err(|_| lock_err())? = snap;
-        Ok(())
-    }
 }
 
 impl CalculationRegisterPort for InMemoryCalculationRegister {
@@ -240,20 +223,6 @@ pub struct InMemoryDocumentDerivationStore {
     links: RwLock<Vec<(String, DocumentDerivationLink)>>,
 }
 
-impl InMemoryDocumentDerivationStore {
-    pub(crate) fn snapshot(&self) -> Result<Vec<(String, DocumentDerivationLink)>, ProblemDetails> {
-        Ok(self.links.read().map_err(|_| lock_err())?.clone())
-    }
-
-    pub(crate) fn restore(
-        &self,
-        snap: Vec<(String, DocumentDerivationLink)>,
-    ) -> Result<(), ProblemDetails> {
-        *self.links.write().map_err(|_| lock_err())? = snap;
-        Ok(())
-    }
-}
-
 impl DocumentDerivationPort for InMemoryDocumentDerivationStore {
     fn record_derivation<'a>(
         &'a self,
@@ -353,15 +322,6 @@ impl InMemoryOutboxPublisher {
             })
             .unwrap_or_default()
     }
-
-    pub(crate) fn snapshot(&self) -> Result<Vec<(String, EventEnvelope)>, ProblemDetails> {
-        Ok(self.events.read().map_err(|_| lock_err())?.clone())
-    }
-
-    pub(crate) fn restore(&self, snap: Vec<(String, EventEnvelope)>) -> Result<(), ProblemDetails> {
-        *self.events.write().map_err(|_| lock_err())? = snap;
-        Ok(())
-    }
 }
 
 impl OutboxPublisherPort for InMemoryOutboxPublisher {
@@ -380,11 +340,10 @@ impl OutboxPublisherPort for InMemoryOutboxPublisher {
 }
 
 // -----------------------------------------------------------------------------
-// Atomic DomainTxManager (Full Snapshot + Rollback)
+// Atomic DomainTxManager
 // -----------------------------------------------------------------------------
 
-/// Atomic in-memory unit-of-work manager snapshotting all participating stores and rolling back
-/// completely on any mid-transaction failure.
+/// Atomic in-memory unit-of-work manager. Failed transactions discard their staged writes.
 pub struct InMemoryDomainTxManager {
     documents: Arc<InMemoryDocumentStore>,
     ledger: Arc<InMemoryLedgerStore>,
@@ -426,109 +385,89 @@ impl DomainTxManagerPort for InMemoryDomainTxManager {
         tx: PostingTransaction,
     ) -> BoxFuture<'a, Result<DomainTxReceipt, ProblemDetails>> {
         Box::pin(async move {
-            let doc_snap = self.documents.snapshot()?;
-            let led_snap = self.ledger.snapshot()?;
-            let acc_snap = self.accumulation.snapshot()?;
-            let info_snap = self.info.snapshot()?;
-            let calc_snap = self.calculations.snapshot()?;
-            let deriv_snap = self.derivations.snapshot()?;
-            let outbox_snap = self.outbox.snapshot()?;
+            tx.validate_document_ops()?;
 
-            let result = self.apply_inner(ctx, tx).await;
-            if result.is_err() {
-                self.documents.restore(doc_snap)?;
-                self.ledger.restore(led_snap)?;
-                self.accumulation.restore(acc_snap)?;
-                self.info.restore(info_snap)?;
-                self.calculations.restore(calc_snap)?;
-                self.derivations.restore(deriv_snap)?;
-                self.outbox.restore(outbox_snap)?;
+            // Take the same locks as standalone calls, always in this order. There is no
+            // suspension point or nested port call while any of these guards is held.
+            let mut docs = self.documents.write()?;
+            let mut ledger = self.ledger.write()?;
+            let mut accumulation = self.accumulation.write()?;
+            let mut info = self.info.write()?;
+            let mut calculations = self.calculations.records.write().map_err(|_| lock_err())?;
+            let mut derivations = self.derivations.links.write().map_err(|_| lock_err())?;
+            let mut outbox = self.outbox.events.write().map_err(|_| lock_err())?;
+
+            let mut receipt = DomainTxReceipt::default();
+            let mut staged_docs = docs.clone();
+            if let Some(draft) = tx.upsert_document {
+                receipt.document = Some(staged_docs.save_draft(ctx, draft)?);
             }
-            result
-        })
-    }
-}
+            if let Some(transition) = tx.transition_status {
+                receipt.document = Some(staged_docs.transition_status(ctx, transition)?);
+            }
 
-impl InMemoryDomainTxManager {
-    async fn apply_inner(
-        &self,
-        ctx: &TenantCtx,
-        tx: PostingTransaction,
-    ) -> Result<DomainTxReceipt, ProblemDetails> {
-        let mut receipt = DomainTxReceipt::default();
-
-        if let Some(draft) = tx.upsert_document {
-            receipt.document = Some(self.documents.save_draft(ctx, draft).await?);
-        }
-        if let Some((idem_key, doc_id, econ_date, legs)) = tx.journal_posting {
-            let jr = self
-                .ledger
-                .post_journal(
+            let mut staged_ledger = ledger.clone();
+            let mut journal_link = None;
+            if let Some((idempotency_key, doc_id, economic_date, legs)) = tx.journal_posting {
+                let jr = staged_ledger.post_journal(
                     ctx,
                     JournalPostRequest {
-                        idempotency_key: idem_key,
+                        idempotency_key,
                         source_document_id: doc_id.clone(),
-                        economic_date: econ_date,
+                        economic_date,
                         legs,
                     },
-                )
-                .await?;
-            self.derivations
-                .record_derivation(
-                    ctx,
-                    DocumentDerivationLink {
-                        parent_doc_id: doc_id.clone(),
-                        child_doc_id: doc_id,
-                        relation: "journal_entry".to_owned(),
-                        target_ref: Some(jr.journal_entry_id.to_string()),
-                    },
-                )
-                .await?;
-            receipt.journal_entry_id = Some(jr.journal_entry_id);
-        }
-        if let Some((orig_jrn, rev_date, idem_key)) = tx.journal_reversal {
-            let jr = self
-                .ledger
-                .reverse_journal(ctx, &orig_jrn, rev_date, &idem_key)
-                .await?;
-            receipt.journal_entry_id = Some(jr.journal_entry_id);
-        }
-        for (doc_id, econ_date, deltas) in tx.accumulation_deltas {
-            self.accumulation
-                .record_deltas(ctx, &doc_id, econ_date, deltas)
-                .await?;
-            receipt.accumulation_batches += 1;
-        }
-        for (doc_id, rev_date) in tx.accumulation_reversals {
-            self.accumulation
-                .reverse_deltas(ctx, &doc_id, rev_date)
-                .await?;
-        }
-        for write in tx.info_writes {
-            self.info.write_record(ctx, write).await?;
-            receipt.info_written += 1;
-        }
-        for calc in tx.calculation_writes {
-            self.calculations.write_calculation(ctx, calc).await?;
-            receipt.calculations_written += 1;
-        }
-        for link in tx.document_links {
-            self.documents.link_documents(ctx, link).await?;
-        }
-        for dlink in tx.derivation_links {
-            self.derivations.record_derivation(ctx, dlink).await?;
-        }
-        if let Some((doc_id, next_status)) = tx.transition_status {
-            receipt.document = Some(
-                self.documents
-                    .transition_status(ctx, &doc_id, next_status)
-                    .await?,
+                )?;
+                journal_link = Some(DocumentDerivationLink {
+                    parent_doc_id: doc_id.clone(),
+                    child_doc_id: doc_id,
+                    relation: "journal_entry".to_owned(),
+                    target_ref: Some(jr.journal_entry_id.to_string()),
+                });
+                receipt.journal_entry_id = Some(jr.journal_entry_id);
+            }
+            if let Some((orig_jrn, rev_date, idem_key)) = tx.journal_reversal {
+                let jr = staged_ledger.reverse_journal(ctx, &orig_jrn, rev_date, &idem_key)?;
+                receipt.journal_entry_id = Some(jr.journal_entry_id);
+            }
+            let mut staged_accumulation = accumulation.clone();
+            for (doc_id, econ_date, deltas) in tx.accumulation_deltas {
+                staged_accumulation.record_deltas(ctx, &doc_id, econ_date, deltas)?;
+                receipt.accumulation_batches += 1;
+            }
+            for (doc_id, rev_date) in tx.accumulation_reversals {
+                staged_accumulation.reverse_deltas(ctx, &doc_id, rev_date)?;
+            }
+            let mut staged_info = info.clone();
+            for write in tx.info_writes {
+                staged_info.write_record(ctx, write)?;
+                receipt.info_written += 1;
+            }
+            for link in tx.document_links {
+                staged_docs.link_documents(ctx, link);
+            }
+
+            // All fallible work has succeeded. Append-only writes need no snapshot.
+            *docs = staged_docs;
+            *ledger = staged_ledger;
+            *accumulation = staged_accumulation;
+            *info = staged_info;
+            let scope = scope_key(ctx);
+            receipt.calculations_written = tx.calculation_writes.len();
+            receipt.outbox_enqueued = tx.outbox_events.len();
+            calculations.extend(
+                tx.calculation_writes
+                    .into_iter()
+                    .map(|r| (scope.clone(), r)),
             );
-        }
-        for event in tx.outbox_events {
-            self.outbox.enqueue_outbox(ctx, event).await?;
-            receipt.outbox_enqueued += 1;
-        }
-        Ok(receipt)
+            derivations.extend(
+                journal_link
+                    .into_iter()
+                    .chain(tx.derivation_links)
+                    .map(|l| (scope.clone(), l)),
+            );
+            outbox.extend(tx.outbox_events.into_iter().map(|e| (scope.clone(), e)));
+            Ok(receipt)
+        })
     }
 }

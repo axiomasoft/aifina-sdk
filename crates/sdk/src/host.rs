@@ -547,14 +547,9 @@ impl AifinaHost {
         let di = self.inner.services();
         let mut engine = DocumentLifecycleEngine::new(
             di.resolve_required::<dyn DocumentStorePort>("domain.documents")?,
-            di.resolve_required::<dyn LedgerPostingPort>("domain.ledger")?,
-            di.resolve_required::<dyn AccumulationRegisterPort>("domain.accumulation_registers")?,
-            di.resolve_required::<dyn InfoRegisterPort>("domain.info_registers")?,
+            di.resolve_required::<dyn DomainTxManagerPort>("domain.tx_manager")?,
             self.inner.event_bus(),
         );
-        if let Some(tx_mgr) = di.resolve::<dyn DomainTxManagerPort>() {
-            engine = engine.with_tx_manager(tx_mgr);
-        }
         if let Some(deriv) = di.resolve::<dyn DocumentDerivationPort>() {
             engine = engine.with_derivations(deriv);
         }

@@ -2,6 +2,8 @@
 //! BalanceGuard negative-stock rejection, bitemporal info slices, approvals, capability guards,
 //! print/report ports, and exact red-storno reversal with zero Postgres and zero `aifina` deps.
 
+#![forbid(unsafe_code)]
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
@@ -221,6 +223,7 @@ fn full_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_KIND.to_owned(),
             economic_date: d1,
             party_id: None,
@@ -233,10 +236,16 @@ fn full_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
     ))?;
     erp_sdk_runtime::block_on_sync(host.documents.transition_status(
         &ctx,
-        &doc.id,
-        DocumentStatus::Validated,
+        DocumentStatusTransition {
+            document_id: doc.id.clone(),
+            expected_status: doc.status,
+            expected_version: doc.version,
+            next_status: DocumentStatus::Validated,
+        },
     ))?;
     let posted = erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &doc.id, "p1"))?;
+    assert_eq!(posted.document.status, DocumentStatus::Posted);
+    assert_eq!(posted.document.version, 3);
     assert_eq!(posted.link_count, 1);
     assert_ledger_balanced(&host, &ctx, d1, d2)?;
     assert_account_balance(&host, &ctx, "41.01", d1, Money::new(50_000, rub)?)?;
@@ -290,6 +299,7 @@ fn full_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
         &ctx,
         DocumentDraft {
             id: None,
+            expected_version: None,
             doc_kind: DOC_KIND.to_owned(),
             economic_date: d2,
             party_id: None,
@@ -302,8 +312,12 @@ fn full_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
     ))?;
     erp_sdk_runtime::block_on_sync(host.documents.transition_status(
         &ctx,
-        &doc2.id,
-        DocumentStatus::Validated,
+        DocumentStatusTransition {
+            document_id: doc2.id.clone(),
+            expected_status: doc2.status,
+            expected_version: doc2.version,
+            next_status: DocumentStatus::Validated,
+        },
     ))?;
     assert_eq!(
         erp_sdk_runtime::block_on_sync(engine.post_document(&ctx, &doc2.id, "p2"))
@@ -313,10 +327,16 @@ fn full_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
             .as_str(),
         "axioma.workflow.capability_disabled"
     );
-    assert!(erp_sdk_runtime::block_on_sync(host.documents.get_document(&ctx, &doc.id))?.is_some());
+    let doc2_after = erp_sdk_runtime::block_on_sync(host.documents.get_document(&ctx, &doc2.id))?
+        .ok_or("doc2 must remain persisted")?;
+    assert_eq!(doc2_after.status, DocumentStatus::Validated);
+    assert_eq!(doc2_after.version, 2);
 
     // Reverse original doc -> GL & stock register return strictly to zero.
-    erp_sdk_runtime::block_on_sync(engine.reverse_document(&ctx, &doc.id, d2, "rev-p1"))?;
+    let reversed =
+        erp_sdk_runtime::block_on_sync(engine.reverse_document(&ctx, &doc.id, d2, "rev-p1"))?;
+    assert_eq!(reversed.document.status, DocumentStatus::Reversed);
+    assert_eq!(reversed.document.version, 4);
     assert_ledger_balanced(&host, &ctx, d1, d2)?;
     assert_account_balance(&host, &ctx, "41.01", d2, Money::zero(rub))?;
     assert_register_balance(
@@ -328,5 +348,85 @@ fn full_procurement_flow_enforces_balance_guard_bitemporal_and_reversal()
         d2,
         QtyMicro(0),
     )?;
+    Ok(())
+}
+
+struct MissingDocumentManager;
+
+impl DomainTxManagerPort for MissingDocumentManager {
+    fn commit_atomic<'a>(
+        &'a self,
+        _ctx: &'a TenantCtx,
+        tx: PostingTransaction,
+    ) -> BoxFuture<'a, Result<DomainTxReceipt, ProblemDetails>> {
+        Box::pin(async move {
+            tx.validate_document_ops()?;
+            Ok(DomainTxReceipt::default())
+        })
+    }
+}
+
+#[test]
+fn lifecycle_requires_manager_and_committed_document() -> Result<(), Box<dyn std::error::Error>> {
+    use erp_sdk_runtime::block_on_sync;
+    let (ctx, snapshot) = TestActorBuilder::owner().build_pair();
+    let host = TestHost::builder(snapshot).build_and_boot()?;
+    let date = BusinessDate::new(2026, 5, 1)?;
+    let mut doc = block_on_sync(host.documents.save_draft(
+        &ctx,
+        DocumentDraft {
+            id: None,
+            expected_version: None,
+            doc_kind: DOC_KIND.to_owned(),
+            economic_date: date,
+            party_id: None,
+            currency: CurrencyCode::RUB,
+            total: Money::new(100, CurrencyCode::RUB)?,
+            required_capability: None,
+            header: json!({}),
+            lines: vec![],
+        },
+    ))?;
+    let incomplete = DocumentLifecycleEngine::new(
+        host.documents.clone(),
+        Arc::new(MissingDocumentManager),
+        host.host().event_bus(),
+    );
+    incomplete.register_hook(Arc::new(ReceiptHook))?;
+    let events_before = host.spy_events.captured().len();
+    for status in [DocumentStatus::Validated, DocumentStatus::Posted] {
+        doc = block_on_sync(host.documents.transition_status(
+            &ctx,
+            DocumentStatusTransition {
+                document_id: doc.id.clone(),
+                expected_status: doc.status,
+                expected_version: doc.version,
+                next_status: status,
+            },
+        ))?;
+        let result = if status == DocumentStatus::Validated {
+            block_on_sync(incomplete.post_document(&ctx, &doc.id, "missing-manager-post"))
+        } else {
+            block_on_sync(incomplete.reverse_document(
+                &ctx,
+                &doc.id,
+                date,
+                "missing-manager-reverse",
+            ))
+        };
+        let failure = result.err().ok_or("expected workflow failure")?;
+        assert_eq!(
+            (failure.status, failure.code.as_str()),
+            (500, "aifina.sdk.missing_tx_receipt_document")
+        );
+        assert_eq!(
+            block_on_sync(host.documents.get_document(&ctx, &doc.id))?.as_ref(),
+            Some(&doc)
+        );
+        assert!(block_on_sync(host.ledger.get_trial_balance(&ctx, date, date))?.is_empty());
+        assert!(block_on_sync(host.documents.list_links(&ctx, &doc.id))?.is_empty());
+        assert!(host.outbox_publisher.events_for(&ctx).is_empty());
+        assert_eq!(host.spy_events.captured().len(), events_before);
+    }
     Ok(())
 }

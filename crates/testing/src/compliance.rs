@@ -11,9 +11,9 @@ use aifina_sdk_domain::{
     AccumulationBalanceQuery, AccumulationRegisterPort, AccumulationTurnoverQuery,
     CalculationRegisterPort, CalculationRegisterRecord, CatalogEntry, CatalogQuery,
     CustomCatalogPort, DocumentDerivationLink, DocumentDerivationPort, DocumentDraft,
-    DocumentStorePort, DomainTxManagerPort, InfoRegisterPort, InfoRegisterQuery,
-    JournalPostRequest, LedgerPostingPort, OutboxPublisherPort, PostingTransaction,
-    SettingsStorePort,
+    DocumentRecord, DocumentStatusTransition, DocumentStorePort, DomainTxManagerPort,
+    InfoRegisterPort, InfoRegisterQuery, JournalPostRequest, LedgerPostingPort,
+    OutboxPublisherPort, PostingTransaction, SettingsStorePort,
 };
 use aifina_sdk_workflow::{
     AccumulationDelta, DocumentStatus, InfoRegisterWrite, LedgerLeg, PostingSide, RegisterSign,
@@ -22,7 +22,12 @@ use erp_sdk_core::{
     BusinessDate, CurrencyCode, DocumentId, EventEnvelope, EventId, EventKind, EventMetadata,
     Money, PageRequest, ProblemDetails, QtyMicro, TenantCtx,
 };
+use erp_sdk_ports::BoxFuture;
 use serde_json::json;
+
+/// Backend-specific probe for committed outbox rows in the supplied organization.
+pub type OutboxCount =
+    dyn for<'a> Fn(&'a TenantCtx) -> BoxFuture<'a, Result<u64, ProblemDetails>> + Send + Sync;
 
 /// Complete bundle of writable/queryable domain ports verified by [`run_domain_ports_compliance_suite`].
 pub struct ComplianceSuitePorts {
@@ -44,6 +49,8 @@ pub struct ComplianceSuitePorts {
     pub derivations: Arc<dyn DocumentDerivationPort>,
     /// Durable outbox publisher port.
     pub outbox: Arc<dyn OutboxPublisherPort>,
+    /// Reads the actual committed count independently of transaction receipts.
+    pub outbox_count: Arc<OutboxCount>,
     /// Atomic transaction manager port (`DomainTx` / `PostingTransaction`).
     pub tx_manager: Arc<dyn DomainTxManagerPort>,
     /// Tenant/Organization A context.
@@ -54,6 +61,38 @@ pub struct ComplianceSuitePorts {
 
 fn err(msg: impl Into<String>) -> ProblemDetails {
     ProblemDetails::from_code("aifina.compliance.assertion_failed", msg.into()).with_status(500)
+}
+
+async fn join_pair<A, B>(a: A, b: B) -> (A::Output, B::Output)
+where
+    A: std::future::Future,
+    B: std::future::Future,
+{
+    let mut a = std::pin::pin!(a);
+    let mut b = std::pin::pin!(b);
+    let mut out_a = None;
+    let mut out_b = None;
+    std::future::poll_fn(|cx| {
+        if out_a.is_none()
+            && let std::task::Poll::Ready(v) = a.as_mut().poll(cx)
+        {
+            out_a = Some(v);
+        }
+        if out_b.is_none()
+            && let std::task::Poll::Ready(v) = b.as_mut().poll(cx)
+        {
+            out_b = Some(v);
+        }
+        match (out_a.take(), out_b.take()) {
+            (Some(va), Some(vb)) => std::task::Poll::Ready((va, vb)),
+            (oa, ob) => {
+                out_a = oa;
+                out_b = ob;
+                std::task::Poll::Pending
+            }
+        }
+    })
+    .await
 }
 
 fn check(cond: bool, msg: impl Into<String>) -> Result<(), ProblemDetails> {
@@ -68,7 +107,7 @@ fn line_id(seq: u64) -> Result<erp_sdk_core::PrefixedUlid, ProblemDetails> {
 /// Executes the full cross-backend compliance suite covering hierarchy/owner catalogs,
 /// tenant isolation, balanced GL + reversal, accumulation `ForbidNegative` + turnovers +
 /// balances_and_turnovers, bitemporal `slice_last`/`slice_first`, calculation registers,
-/// settings CAS, derivation links, outbox enqueue, AND mid-`PostingTransaction` rollback.
+/// settings and document CAS, derivation links, outbox enqueue, and transaction rollback.
 pub async fn run_domain_ports_compliance_suite(
     p: &ComplianceSuitePorts,
 ) -> Result<(), ProblemDetails> {
@@ -461,109 +500,469 @@ pub async fn run_domain_ports_compliance_suite(
     )?;
 
     // 8. Outbox publisher.
-    let ev = EventEnvelope::new_from_typed(
-        EventMetadata {
-            event_id: EventId::from_parts(1_700_000_000_000, 0, 301),
-            event_type: "comp.test".to_owned(),
-            schema_version: 1,
-            kind: EventKind::Integration,
-            tenant_id: a.tenant_id.clone(),
-            org_id: a.org_id.clone(),
-            actor_id: a.actor_id.clone(),
-            actor_kind: a.actor_kind,
-            correlation_id: a.correlation_id.clone(),
-            causation_id: None,
-            idempotency_key: Some("comp-obx-0000000001".to_owned()),
-            occurred_at_utc_ms: 1_700_000_000_000,
-            producer: "compliance".to_owned(),
-            partition_key: None,
-            policy_epoch: a.policy_epoch,
-            headers: BTreeMap::new(),
-        },
-        &json!({"ok": true}),
-    )?;
+    let event = |seq| {
+        EventEnvelope::new_from_typed(
+            EventMetadata {
+                event_id: EventId::from_parts(1_700_000_000_000, 0, seq),
+                event_type: "comp.test".to_owned(),
+                schema_version: 1,
+                kind: EventKind::Integration,
+                tenant_id: a.tenant_id.clone(),
+                org_id: a.org_id.clone(),
+                actor_id: a.actor_id.clone(),
+                actor_kind: a.actor_kind,
+                correlation_id: a.correlation_id.clone(),
+                causation_id: None,
+                idempotency_key: Some(format!("comp-obx-{seq:010}")),
+                occurred_at_utc_ms: 1_700_000_000_000,
+                producer: "compliance".to_owned(),
+                partition_key: None,
+                policy_epoch: a.policy_epoch,
+                headers: BTreeMap::new(),
+            },
+            &json!({"ok": true}),
+        )
+    };
+    let before = (p.outbox_count)(a).await?;
     check(
-        !p.outbox.enqueue_outbox(a, ev).await?.is_empty(),
+        !p.outbox.enqueue_outbox(a, event(301)?).await?.is_empty(),
         "outbox id empty",
     )?;
+    check(
+        (p.outbox_count)(a).await?.checked_sub(before) == Some(1),
+        "outbox probe did not observe the committed event",
+    )?;
 
-    // 9. Atomic DomainTx rollback test: valid doc + valid GL + FAILING negative accumulation delta
-    // MUST roll back document, GL, and outbox atomically!
-    let fail_doc_id = DocumentId::from_parts(1_700_000_000_000, 0, 299);
-    let fail_amt = Money::new(77_700, CurrencyCode::USD).map_err(|e| err(e.to_string()))?;
-    let mut bad_q = BTreeMap::new();
-    bad_q.insert("qty".to_owned(), QtyMicro(999_000_000));
-    let tx_err = p
-        .tx_manager
-        .commit_atomic(
+    // 9. Document compare-and-swap and immutability.
+    let draft = |seq| DocumentDraft {
+        id: Some(DocumentId::from_parts(1_700_000_000_000, 0, seq)),
+        expected_version: None,
+        doc_kind: "comp.test_doc".to_owned(),
+        economic_date: d2,
+        party_id: None,
+        currency: CurrencyCode::USD,
+        total: amt,
+        required_capability: None,
+        header: json!({"note": "initial"}),
+        lines: vec![],
+    };
+    check_document_cas(p, draft(290)).await?;
+
+    // 10A. Create and validate inside the doomed transaction.
+    check_rollback(p, draft(298), None, event(302)?, &dims, 9).await?;
+
+    // 10B. Post an already committed Validated v2 inside the doomed transaction.
+    let existing = draft(299);
+    let saved = p.documents.save_draft(a, existing.clone()).await?;
+    let validated = p
+        .documents
+        .transition_status(
             a,
-            PostingTransaction {
-                upsert_document: Some(DocumentDraft {
-                    id: Some(fail_doc_id.clone()),
-                    doc_kind: "comp.test_doc".to_owned(),
-                    economic_date: d2,
-                    party_id: None,
-                    currency: CurrencyCode::USD,
-                    total: fail_amt,
-                    required_capability: None,
-                    header: json!({"note": "should rollback"}),
-                    lines: vec![],
-                }),
-                transition_status: Some((fail_doc_id.clone(), DocumentStatus::Posted)),
-                journal_posting: Some((
-                    "comp-rollback-0000001".to_owned(),
-                    fail_doc_id.clone(),
-                    d2,
-                    vec![
-                        LedgerLeg {
-                            line_id: line_id(9)?,
-                            account_code: "99.01".to_owned(),
-                            side: PostingSide::Debit,
-                            amount: fail_amt,
-                            memo: "rollback".to_owned(),
-                            dimensions: BTreeMap::new(),
-                        },
-                        LedgerLeg {
-                            line_id: line_id(10)?,
-                            account_code: "99.02".to_owned(),
-                            side: PostingSide::Credit,
-                            amount: fail_amt,
-                            memo: "rollback".to_owned(),
-                            dimensions: BTreeMap::new(),
-                        },
-                    ],
-                )),
-                accumulation_deltas: vec![(
-                    fail_doc_id.clone(),
-                    d2,
-                    vec![AccumulationDelta {
-                        register_key: "comp.stock".to_owned(),
-                        sign: RegisterSign::Expense,
-                        dimensions: dims,
-                        money_deltas: BTreeMap::new(),
-                        qty_deltas: bad_q,
-                    }],
-                )],
-                ..PostingTransaction::default()
+            transition(
+                &saved.id,
+                DocumentStatus::Draft,
+                1,
+                DocumentStatus::Validated,
+            ),
+        )
+        .await?;
+    check(
+        validated.status == DocumentStatus::Validated && validated.version == 2,
+        "rollback fixture requires a committed Validated v2",
+    )?;
+    check_rollback(p, existing, Some(validated), event(303)?, &dims, 11).await
+}
+
+fn transition(
+    id: &DocumentId,
+    expected_status: DocumentStatus,
+    expected_version: u32,
+    next_status: DocumentStatus,
+) -> DocumentStatusTransition {
+    DocumentStatusTransition {
+        document_id: id.clone(),
+        expected_status,
+        expected_version,
+        next_status,
+    }
+}
+
+fn check_error<T>(
+    result: Result<T, ProblemDetails>,
+    status: u16,
+    code: Option<&str>,
+    case: &str,
+) -> Result<(), ProblemDetails> {
+    match result {
+        Err(e) if e.status == status && code.is_none_or(|c| e.code == c) => Ok(()),
+        Err(e) => Err(err(format!(
+            "{case}: expected {status} {code:?}, got {} {} ({})",
+            e.status, e.code, e.detail
+        ))),
+        Ok(_) => Err(err(format!(
+            "{case}: expected {status}, operation succeeded"
+        ))),
+    }
+}
+
+async fn check_unchanged(
+    p: &ComplianceSuitePorts,
+    doc: &DocumentRecord,
+    case: &str,
+) -> Result<(), ProblemDetails> {
+    check(
+        p.documents
+            .get_document(&p.ctx_org_a, &doc.id)
+            .await?
+            .as_ref()
+            == Some(doc),
+        format!("{case}: stored document changed"),
+    )
+}
+
+async fn check_document_cas(
+    p: &ComplianceSuitePorts,
+    draft: DocumentDraft,
+) -> Result<(), ProblemDetails> {
+    use DocumentStatus::{Draft, Posted, Validated};
+    let a = &p.ctx_org_a;
+    let b = &p.ctx_org_b;
+    let docs = &p.documents;
+    let conflict = Some("aifina.concurrency.version_conflict");
+    let original = docs.save_draft(a, draft.clone()).await?;
+    let id = &original.id;
+    check(
+        Some(id) == draft.id.as_ref() && original.status == Draft && original.version == 1,
+        "explicit create must preserve id and return Draft v1",
+    )?;
+
+    for (case, tr, status, code) in [
+        (
+            "illegal transition",
+            transition(id, Draft, 1, Posted),
+            409,
+            Some("axioma.workflow.illegal_transition"),
+        ),
+        (
+            "stale transition",
+            transition(id, Draft, 2, Validated),
+            409,
+            conflict,
+        ),
+        (
+            "wrong expected status",
+            transition(id, Validated, 1, Posted),
+            409,
+            conflict,
+        ),
+        (
+            "zero version before matrix check",
+            transition(id, Draft, 0, Posted),
+            422,
+            Some("aifina.validation.invalid_version"),
+        ),
+    ] {
+        check_error(docs.transition_status(a, tr).await, status, code, case)?;
+        check_unchanged(p, &original, case).await?;
+    }
+
+    let update = DocumentDraft {
+        expected_version: Some(1),
+        header: json!({"note": "edited"}),
+        ..draft.clone()
+    };
+    for (case, request, status, code) in [
+        (
+            "duplicate create",
+            DocumentDraft {
+                expected_version: None,
+                ..update.clone()
+            },
+            409,
+            conflict,
+        ),
+        (
+            "stale draft",
+            DocumentDraft {
+                expected_version: Some(2),
+                ..update.clone()
+            },
+            409,
+            conflict,
+        ),
+        (
+            "different document kind",
+            DocumentDraft {
+                doc_kind: "comp.other_doc".to_owned(),
+                ..update.clone()
+            },
+            409,
+            None,
+        ),
+        (
+            "update without id",
+            DocumentDraft {
+                id: None,
+                ..update.clone()
+            },
+            422,
+            None,
+        ),
+        (
+            "zero draft version",
+            DocumentDraft {
+                expected_version: Some(0),
+                ..update.clone()
+            },
+            422,
+            None,
+        ),
+    ] {
+        check_error(docs.save_draft(a, request).await, status, code, case)?;
+        check_unchanged(p, &original, case).await?;
+    }
+
+    let missing = DocumentId::from_parts(1_700_000_000_000, 0, 291);
+    for (case, ctx, target) in [
+        ("missing document", a, &missing),
+        ("cross-org access", b, id),
+    ] {
+        check_error(
+            docs.transition_status(ctx, transition(target, Draft, 1, Validated))
+                .await,
+            404,
+            None,
+            case,
+        )?;
+        check_error(
+            docs.save_draft(
+                ctx,
+                DocumentDraft {
+                    id: Some(target.clone()),
+                    ..update.clone()
+                },
+            )
+            .await,
+            404,
+            None,
+            case,
+        )?;
+        check(
+            docs.get_document(ctx, target).await?.is_none(),
+            format!("{case}: document leaked or was created"),
+        )?;
+        check_unchanged(p, &original, case).await?;
+    }
+
+    let mismatched = PostingTransaction {
+        upsert_document: Some(update.clone()),
+        transition_status: Some(transition(&missing, Draft, 2, Validated)),
+        ..PostingTransaction::default()
+    };
+    check_error(
+        p.tx_manager.commit_atomic(a, mismatched).await,
+        422,
+        Some("aifina.validation.invalid_payload"),
+        "mismatched transaction ids",
+    )?;
+    check_unchanged(p, &original, "mismatched transaction ids").await?;
+
+    let validated = docs
+        .transition_status(a, transition(id, Draft, 1, Validated))
+        .await?;
+    check(
+        validated.status == Validated && validated.version == 2,
+        "expected Validated v2",
+    )?;
+    let post = transition(id, Validated, 2, Posted);
+    let pair = join_pair(
+        docs.transition_status(a, post.clone()),
+        docs.transition_status(a, post),
+    )
+    .await;
+    let posted = match pair {
+        (Ok(winner), Err(loser)) | (Err(loser), Ok(winner))
+            if loser.status == 409 && loser.code == "aifina.concurrency.version_conflict" =>
+        {
+            winner
+        }
+        _ => {
+            return Err(err(
+                "concurrent posting must yield exactly one success and one 409 version conflict",
+            ));
+        }
+    };
+    check(
+        posted.id == *id && posted.status == Posted && posted.version == 3,
+        "concurrent winner must return Posted v3",
+    )?;
+    check_unchanged(p, &posted, "concurrent posting").await?;
+    check_error(
+        docs.save_draft(
+            a,
+            DocumentDraft {
+                expected_version: Some(3),
+                ..update
             },
         )
-        .await;
-    check(
-        tx_err.is_err(),
-        "mid-tx negative balance MUST abort transaction",
+        .await,
+        409,
+        None,
+        "editing Posted document",
     )?;
-    check(
-        p.documents.get_document(a, &fail_doc_id).await?.is_none(),
-        "atomic rollback FAILED: document survived failed PostingTransaction",
-    )?;
-    check(
-        p.ledger
-            .get_account_balance(a, "99.01", CurrencyCode::USD, d3)
-            .await?
-            .minor
-            == 0,
-        "atomic rollback FAILED: GL entry survived failed PostingTransaction",
-    )?;
+    check_unchanged(p, &posted, "editing Posted document").await?;
 
-    Ok(())
+    // A real update advances the draft version. A combined transition must compare
+    // against the new version, and failure must also undo the preceding edit.
+    let edit_id = DocumentId::from_parts(1_700_000_000_000, 0, 292);
+    let mut edit = DocumentDraft {
+        id: Some(edit_id.clone()),
+        ..draft
+    };
+    let created = docs.save_draft(a, edit.clone()).await?;
+    edit.expected_version = Some(1);
+    edit.header = json!({"note": "revision two"});
+    let edited = docs.save_draft(a, edit.clone()).await?;
+    check(
+        edited.status == Draft
+            && edited.version == 2
+            && edited.header == edit.header
+            && edited.number == created.number,
+        "draft update must preserve number and produce Draft v2",
+    )?;
+    check_error(
+        docs.save_draft(a, edit.clone()).await,
+        409,
+        conflict,
+        "replaying stale draft update",
+    )?;
+    check_unchanged(p, &edited, "replaying stale draft update").await?;
+    edit.expected_version = Some(2);
+    edit.header = json!({"note": "revision three"});
+    let combined = |version| PostingTransaction {
+        upsert_document: Some(edit.clone()),
+        transition_status: Some(transition(&edit_id, Draft, version, Validated)),
+        ..PostingTransaction::default()
+    };
+    check_error(
+        p.tx_manager.commit_atomic(a, combined(2)).await,
+        409,
+        conflict,
+        "pre-save version",
+    )?;
+    check_unchanged(p, &edited, "pre-save version").await?;
+    let receipt = p.tx_manager.commit_atomic(a, combined(3)).await?;
+    let committed = receipt
+        .document
+        .ok_or_else(|| err("combined transaction missing document"))?;
+    check(
+        committed.id == edit_id
+            && committed.status == Validated
+            && committed.version == 4
+            && committed.header == edit.header,
+        "combined edit and validation must return Validated v4",
+    )?;
+    check_unchanged(p, &committed, "combined edit and validation").await
+}
+
+async fn check_rollback(
+    p: &ComplianceSuitePorts,
+    draft: DocumentDraft,
+    existing: Option<DocumentRecord>,
+    event: EventEnvelope,
+    dims: &BTreeMap<String, String>,
+    line_seq: u64,
+) -> Result<(), ProblemDetails> {
+    use DocumentStatus::{Draft, Posted, Validated};
+    let a = &p.ctx_org_a;
+    let id = draft
+        .id
+        .clone()
+        .ok_or_else(|| err("rollback fixture requires an explicit id"))?;
+    let date = draft.economic_date;
+    let amount = draft.total;
+    let (case, upsert_document, tr) = if existing.is_some() {
+        (
+            "rollback posting",
+            None,
+            transition(&id, Validated, 2, Posted),
+        )
+    } else {
+        (
+            "rollback creation",
+            Some(draft),
+            transition(&id, Draft, 1, Validated),
+        )
+    };
+    check(
+        p.documents.get_document(a, &id).await? == existing,
+        format!("{case}: unexpected starting state"),
+    )?;
+    let gl_before = p.ledger.get_trial_balance(a, date, date).await?;
+    let outbox_before = (p.outbox_count)(a).await?;
+    let tx = PostingTransaction {
+        upsert_document,
+        transition_status: Some(tr),
+        journal_posting: Some((
+            format!("comp-rollback-{line_seq:07}"),
+            id.clone(),
+            date,
+            vec![
+                LedgerLeg {
+                    line_id: line_id(line_seq)?,
+                    account_code: "99.01".to_owned(),
+                    side: PostingSide::Debit,
+                    amount,
+                    memo: "rollback".to_owned(),
+                    dimensions: BTreeMap::new(),
+                },
+                LedgerLeg {
+                    line_id: line_id(line_seq + 1)?,
+                    account_code: "99.02".to_owned(),
+                    side: PostingSide::Credit,
+                    amount,
+                    memo: "rollback".to_owned(),
+                    dimensions: BTreeMap::new(),
+                },
+            ],
+        )),
+        accumulation_deltas: vec![(
+            id.clone(),
+            date,
+            vec![AccumulationDelta {
+                register_key: "comp.stock".to_owned(),
+                sign: RegisterSign::Expense,
+                dimensions: dims.clone(),
+                money_deltas: BTreeMap::new(),
+                qty_deltas: BTreeMap::from([("qty".to_owned(), QtyMicro(999_000_000))]),
+            }],
+        )],
+        outbox_events: vec![event],
+        ..PostingTransaction::default()
+    };
+    check_error(
+        p.tx_manager.commit_atomic(a, tx).await,
+        409,
+        Some("aifina.register.negative_balance"),
+        case,
+    )?;
+    check(
+        p.documents.get_document(a, &id).await? == existing,
+        format!("{case}: document changed"),
+    )?;
+    check(
+        p.ledger.get_trial_balance(a, date, date).await? == gl_before,
+        format!("{case}: GL changed"),
+    )?;
+    check(
+        (p.outbox_count)(a).await? == outbox_before,
+        format!("{case}: outbox count changed"),
+    )?;
+    check(
+        p.derivations
+            .find_journal_for_document(a, &id)
+            .await?
+            .is_none(),
+        format!("{case}: journal link survived"),
+    )
 }
